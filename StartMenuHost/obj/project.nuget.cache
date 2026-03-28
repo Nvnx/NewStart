@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "dgSpecHash": "asIBQ9MierQ=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\nano\\Documents\\GitHub\\Clone11\\StartMenuHost\\StartMenuHost.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\nano\\.nuget\\packages\\system.configuration.configurationmanager\\8.0.0\\system.configuration.configurationmanager.8.0.0.nupkg.sha512",
+    "C:\\Users\\nano\\.nuget\\packages\\system.data.oledb\\8.0.0\\system.data.oledb.8.0.0.nupkg.sha512",
+    "C:\\Users\\nano\\.nuget\\packages\\system.diagnostics.eventlog\\8.0.0\\system.diagnostics.eventlog.8.0.0.nupkg.sha512",
+    "C:\\Users\\nano\\.nuget\\packages\\system.diagnostics.performancecounter\\8.0.0\\system.diagnostics.performancecounter.8.0.0.nupkg.sha512",
+    "C:\\Users\\nano\\.nuget\\packages\\system.security.cryptography.protecteddata\\8.0.0\\system.security.cryptography.protecteddata.8.0.0.nupkg.sha512"
+  ],
+  "logs": []
+}
