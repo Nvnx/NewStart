@@ -1,0 +1,674 @@
+﻿<Window x:Class="NewStart.StartMenuWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        mc:Ignorable="d"
+        Title="Start"
+        WindowStyle="SingleBorderWindow"
+        AllowsTransparency="False"
+        ResizeMode="NoResize"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        FontFamily="{StaticResource UiFont}"
+        TextOptions.TextFormattingMode="Ideal"
+        Width="488" Height="560"
+        d:Background="#1C1C1C">
+
+    <!--
+        A real (if invisible) window frame extended edge to edge is what lets DWM composite an
+        acrylic backdrop behind the content. Crucially this keeps AllowsTransparency off: a layered
+        WPF window falls back to software rendering, which is what made the previous build stutter.
+    -->
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            GlassFrameThickness="-1"
+                            ResizeBorderThickness="0"
+                            CornerRadius="0"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Border x:Name="RootBorder"
+            Background="{DynamicResource WindowTintBrush}"
+            CornerRadius="8"
+            RenderTransformOrigin="0.5,1.0">
+        <Border.RenderTransform>
+            <TransformGroup>
+                <ScaleTransform     x:Name="MenuScale"     ScaleX="1" ScaleY="1"/>
+                <TranslateTransform x:Name="MenuTranslate" Y="0"/>
+            </TransformGroup>
+        </Border.RenderTransform>
+
+        <Grid x:Name="MenuContent">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>  <!-- expand handle (Compact) -->
+                <RowDefinition Height="Auto"/>  <!-- search -->
+                <RowDefinition Height="*"/>     <!-- content -->
+                <RowDefinition Height="Auto"/>  <!-- footer -->
+            </Grid.RowDefinitions>
+
+            <!--
+                ══ Expand handle (Compact) ═══════════════════════════════════
+                The way into All apps: the menu grows upward from here. The chevron points up while
+                the menu is compact — this opens upward — and turns over once it has.
+            -->
+            <Button x:Name="ExpandHandle"
+                    Grid.Row="0"
+                    Style="{StaticResource HandleButtonStyle}"
+                    HorizontalAlignment="Center"
+                    Margin="0,6,0,0"
+                    Visibility="Collapsed"
+                    ToolTip="All apps"
+                    AutomationProperties.Name="All apps"
+                    Click="ExpandHandle_Click">
+                <StackPanel>
+                    <TextBlock x:Name="ExpandChevron"
+                               Style="{StaticResource GlyphStyle}"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                               Text="&#xE70E;"
+                               FontSize="14"
+                               RenderTransformOrigin="0.5,0.5">
+                        <TextBlock.RenderTransform>
+                            <RotateTransform x:Name="ExpandChevronRotate" Angle="0"/>
+                        </TextBlock.RenderTransform>
+                    </TextBlock>
+                    <TextBlock x:Name="ExpandLabel"
+                               Text="All apps"
+                               FontSize="10.5"
+                               Margin="0,1,0,0"
+                               HorizontalAlignment="Center"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                </StackPanel>
+            </Button>
+
+            <!-- ══ Search ═══════════════════════════════════════════════════ -->
+            <Grid x:Name="SearchRow" Grid.Row="1" Margin="20,18,20,8">
+                <TextBox x:Name="SearchBox"
+                         Style="{StaticResource SearchBoxStyle}"
+                         Height="36"
+                         TextChanged="SearchBox_TextChanged"
+                         PreviewKeyDown="SearchBox_PreviewKeyDown"/>
+
+                <TextBlock Style="{StaticResource GlyphStyle}"
+                           Text="&#xE721;" FontSize="15"
+                           Foreground="{DynamicResource SubtextBrush}"
+                           HorizontalAlignment="Left" Margin="15,0,0,0"
+                           IsHitTestVisible="False"/>
+
+                <TextBlock x:Name="SearchPlaceholder"
+                           Text="Search for apps, settings, and files"
+                           Foreground="{DynamicResource SubtextBrush}"
+                           FontSize="14"
+                           VerticalAlignment="Center"
+                           Margin="38,0,0,0"
+                           IsHitTestVisible="False"/>
+            </Grid>
+
+            <!-- ══ Content ══════════════════════════════════════════════════ -->
+            <Grid x:Name="ContentArea" Grid.Row="2">
+
+                <!-- ── Pinned + Recommended ─────────────────────────────── -->
+                <Grid x:Name="PinnedView">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Not shown in Compact, where Add moves to a right-click on the grid. -->
+                    <Grid x:Name="PinnedHeader" Grid.Row="0" Margin="26,4,22,2">
+                        <TextBlock Text="Pinned" Style="{StaticResource SectionHeaderStyle}"/>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="AddButton"
+                                    Style="{StaticResource FlatButtonStyle}"
+                                    ToolTip="Add a group, website, file or folder"
+                                    AutomationProperties.Name="Add"
+                                    Click="AddMenu_Click">
+                                <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE710;" FontSize="12"
+                                           Foreground="{DynamicResource SubtextBrush}"/>
+                            </Button>
+                            <Button x:Name="AllAppsButton"
+                                    AutomationProperties.Name="All apps"
+                                    Style="{StaticResource PillButtonStyle}"
+                                    Margin="6,0,0,0"
+                                    Click="ShowAllApps_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="All apps" FontSize="12" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="AllAppsChevron"
+                                               Style="{StaticResource GlyphStyle}" Text="&#xE76C;"
+                                               FontSize="10" Margin="6,1,0,0"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <ScrollViewer x:Name="PinnedScroll"
+                                  Grid.Row="1"
+                                  Margin="14,0,10,2"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  PanningMode="VerticalOnly"
+                                  Background="Transparent"
+                                  MouseRightButtonUp="PinnedArea_RightClick">
+                        <StackPanel>
+                            <StackPanel x:Name="GroupsPanel"/>
+
+                            <!-- Recommended -->
+                            <StackPanel x:Name="RecommendedSection" Margin="0,4,0,6">
+                                <Grid Margin="12,2,10,4">
+                                    <TextBlock x:Name="RecommendedHeader"
+                                               Text="Recommended"
+                                               Style="{StaticResource SectionHeaderStyle}"/>
+                                    <Button Style="{StaticResource PillButtonStyle}"
+                                            HorizontalAlignment="Right"
+                                            AutomationProperties.Name="More recent items"
+                                            ToolTip="All recent files"
+                                            Click="MoreRecent_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="More" FontSize="12" VerticalAlignment="Center"/>
+                                            <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE76C;"
+                                                       FontSize="10" Margin="6,1,0,0"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <ItemsControl x:Name="RecommendedList">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Columns="2"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource FlatButtonStyle}"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    Padding="8,5" Margin="2,1"
+                                                    ToolTip="{Binding TargetPath}"
+                                                    Tag="{Binding}"
+                                                    Click="RecentFile_Click"
+                                                    ContextMenuOpening="RecentFile_ContextMenuOpening">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Image Grid.Column="0"
+                                                           Source="{Binding Icon}"
+                                                           Width="24" Height="24"
+                                                           Margin="0,0,10,0"
+                                                           VerticalAlignment="Center"
+                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   FontSize="12"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Subtitle}"
+                                                                   FontSize="11"
+                                                                   Foreground="{DynamicResource SubtextBrush}"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!--
+                        Folder flyout. Declared here rather than built in code so the tiles inside
+                        it resolve the same dynamic theme brushes as the rest of the menu; the
+                        placement target and contents are filled in when a folder is opened.
+                    -->
+                    <!--
+                        Opens above the folder, its visible edge 4px clear of it (the panel keeps a
+                        12px margin for its shadow); WPF turns it below where there is no room.
+                    -->
+                    <Popup x:Name="FolderPopup"
+                           Grid.Row="1"
+                           Placement="Top"
+                           VerticalOffset="8"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           PopupAnimation="Fade"
+                           Opened="FolderPopup_Opened"
+                           Closed="FolderPopup_Closed">
+                        <!-- A layer to draw the tile being dragged over, as the window has its own. -->
+                        <AdornerDecorator>
+                        <Border x:Name="FolderPanel"
+                                Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="8"
+                                Margin="12">
+                            <Border.Effect>
+                                <DropShadowEffect Color="Black" BlurRadius="18"
+                                                  Opacity="0.45" ShadowDepth="2"/>
+                            </Border.Effect>
+                            <StackPanel MinWidth="200">
+                                <TextBox x:Name="FolderNameBox"
+                                         Style="{StaticResource GroupNameBoxStyle}"
+                                         Margin="4,0,4,4"
+                                         LostFocus="FolderName_LostFocus"
+                                         KeyDown="FolderName_KeyDown"/>
+                                <WrapPanel x:Name="FolderItems"
+                                           MaxWidth="344"
+                                           ItemWidth="{StaticResource TileSize}"
+                                           ItemHeight="{StaticResource TileSize}"/>
+                            </StackPanel>
+                        </Border>
+                        </AdornerDecorator>
+                    </Popup>
+
+                    <!-- "Pin a website": one box for the address, Enter to pin, Esc to put it away. -->
+                    <Popup x:Name="WebPinPopup"
+                           Placement="Bottom"
+                           PlacementTarget="{Binding ElementName=AddButton}"
+                           HorizontalOffset="-230"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           PopupAnimation="Fade"
+                           Opened="WebPinPopup_Opened"
+                           Closed="WebPinPopup_Closed">
+                        <Border Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="12,10"
+                                Margin="12">
+                            <Border.Effect>
+                                <DropShadowEffect Color="Black" BlurRadius="18"
+                                                  Opacity="0.45" ShadowDepth="2"/>
+                            </Border.Effect>
+                            <StackPanel Width="250">
+                                <TextBlock Text="Pin a website" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource ForegroundBrush}" Margin="2,0,0,6"/>
+                                <TextBox x:Name="WebPinBox"
+                                         Style="{StaticResource GroupNameBoxStyle}"
+                                         KeyDown="WebPinBox_KeyDown"
+                                         TextChanged="WebPinBox_TextChanged"/>
+                                <TextBlock x:Name="WebPinHint"
+                                           Text="Type an address, such as github.com"
+                                           FontSize="11" Margin="2,6,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource SubtextBrush}"/>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                </Grid>
+
+                <!-- ── All apps ─────────────────────────────────────────── -->
+                <Grid x:Name="AllAppsView" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="26,4,22,2">
+                        <TextBlock Text="All apps" Style="{StaticResource SectionHeaderStyle}"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="AppsLetterButton"
+                                    Style="{StaticResource PillButtonStyle}"
+                                    Margin="0,0,6,0"
+                                    ToolTip="Jump to a letter"
+                                    AutomationProperties.Name="Jump to a letter"
+                                    Click="AppsLetterPicker_Toggle">
+                                <TextBlock Text="A–Z" FontSize="12" VerticalAlignment="Center"/>
+                            </Button>
+                            <Button Style="{StaticResource PillButtonStyle}"
+                                    x:Name="AllAppsBackButton"
+                                    AutomationProperties.Name="Back"
+                                    Click="ShowPinned_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE76B;"
+                                               FontSize="10" Margin="0,1,6,0"/>
+                                    <TextBlock Text="Back" FontSize="12" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!--
+                        Grouping switches virtualization off unless IsVirtualizingWhenGrouping is
+                        set, which is what made the old build realize every one of several hundred
+                        rows the first time this tab was opened.
+                    -->
+                    <ListBox x:Name="AllAppsList"
+                             Grid.Row="1"
+                             Margin="10,0,8,4"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             ItemContainerStyle="{StaticResource ListRowStyle}"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                             VirtualizingPanel.ScrollUnit="Pixel"
+                             VirtualizingPanel.CacheLength="1,2"
+                             VirtualizingPanel.CacheLengthUnit="Page"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.CanContentScroll="True"
+                             PreviewMouseLeftButtonUp="ResultList_Click"
+                             PreviewKeyDown="ResultList_PreviewKeyDown"
+                             MouseRightButtonUp="AppList_RightClick">
+                        <ListBox.GroupStyle>
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Name}"
+                                                   Style="{StaticResource AlphaHeaderStyle}"/>
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </ListBox.GroupStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="40">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="42"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Image Grid.Column="0"
+                                           Source="{Binding Icon}"
+                                           Width="24" Height="24"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Name}"
+                                               FontSize="13"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!--
+                        Compact layout: every app as a tile, the same tiles as Pinned, under letter
+                        headings that run the width of the menu. Not virtualized — a wrap panel
+                        cannot be, and a few hundred tiles lay out in a few milliseconds — but only
+                        bound the first time the page is shown.
+                    -->
+                    <ScrollViewer x:Name="AllAppsGridScroll"
+                                  Grid.Row="1"
+                                  Margin="14,0,10,2"
+                                  Visibility="Collapsed"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  PanningMode="VerticalOnly">
+                        <ItemsControl x:Name="AllAppsGrid" Margin="7,0,7,6">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel ItemWidth="{StaticResource TileSize}"
+                                               ItemHeight="{StaticResource TileSize}"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.GroupStyle>
+                                <GroupStyle>
+                                    <GroupStyle.HeaderTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource FlatButtonStyle}"
+                                                    Focusable="False"
+                                                    Padding="6,3"
+                                                    Margin="-4,8,0,2"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    ToolTip="Jump to a letter"
+                                                    Click="AppsLetterPicker_Toggle">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Name}"
+                                                               Style="{StaticResource AlphaHeaderStyle}"
+                                                               Margin="0"/>
+                                                    <Border Grid.Column="1"
+                                                            Height="1"
+                                                            Margin="10,1,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Background="{DynamicResource SeparatorBrush}"/>
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </GroupStyle.HeaderTemplate>
+                                </GroupStyle>
+                            </ItemsControl.GroupStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource AppTileStyle}"
+                                            Tag="{Binding}"
+                                            ToolTip="{Binding Name}"
+                                            Click="AllAppsTile_Click"
+                                            ContextMenuOpening="AllAppsTile_ContextMenuOpening">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <Image Source="{Binding Icon}"
+                                                   Width="32" Height="32"
+                                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock Text="{Binding Name}"
+                                                       FontSize="11"
+                                                       Margin="0,6,0,0"
+                                                       MaxWidth="74"
+                                                       TextAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <!-- Letter grid, laid over the tiles. -->
+                    <Border x:Name="AppsLetterPicker"
+                            Grid.Row="1"
+                            Visibility="Collapsed"
+                            Background="{DynamicResource SurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderBrushSoft}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Margin="16,0,16,8">
+                        <UniformGrid x:Name="AppsLetterGrid"
+                                     Columns="6"
+                                     Margin="12"
+                                     VerticalAlignment="Center"
+                                     HorizontalAlignment="Center"/>
+                    </Border>
+                </Grid>
+
+                <!-- ── Search results ───────────────────────────────────── -->
+                <Grid x:Name="SearchView" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Scope chips. Each writes its prefix ("app:", "file:") into the search box. -->
+                    <WrapPanel x:Name="ScopeChips" Grid.Row="0" Margin="22,2,18,8">
+                        <RadioButton Style="{StaticResource FilterChipStyle}" GroupName="Scope" Tag="All"      Content="All"      Click="ScopeChip_Click" IsChecked="True"/>
+                        <RadioButton Style="{StaticResource FilterChipStyle}" GroupName="Scope" Tag="Apps"     Content="Apps"     Click="ScopeChip_Click"/>
+                        <RadioButton Style="{StaticResource FilterChipStyle}" GroupName="Scope" Tag="Settings" Content="Settings" Click="ScopeChip_Click"/>
+                        <RadioButton Style="{StaticResource FilterChipStyle}" GroupName="Scope" Tag="Files"    Content="Files"    Click="ScopeChip_Click"/>
+                        <RadioButton Style="{StaticResource FilterChipStyle}" GroupName="Scope" Tag="Folders"  Content="Folders"  Click="ScopeChip_Click"/>
+                        <RadioButton Style="{StaticResource FilterChipStyle}" GroupName="Scope" Tag="Web"      Content="Web"      Click="ScopeChip_Click"/>
+                    </WrapPanel>
+
+                    <TextBlock x:Name="SearchStatusText"
+                               Grid.Row="1"
+                               Style="{StaticResource SectionHeaderStyle}"
+                               Foreground="{DynamicResource SubtextBrush}"
+                               FontSize="12"
+                               Margin="26,4,22,6"/>
+
+                    <ListBox x:Name="SearchResultsList"
+                             Grid.Row="2"
+                             Margin="10,0,8,4"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             ItemContainerStyle="{StaticResource ListRowStyle}"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             PreviewMouseLeftButtonUp="ResultList_Click"
+                             PreviewKeyDown="ResultList_PreviewKeyDown"
+                             MouseRightButtonUp="AppList_RightClick">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="48">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!--
+                                        Pin / unpin in one click. Shown on the row under the pointer
+                                        or the keyboard, and kept on show for what is pinned already,
+                                        so a search also says what is on the grid.
+                                    -->
+                                    <Button Grid.Column="2"
+                                            Style="{StaticResource IconButtonStyle}"
+                                            Width="32" Height="32"
+                                            Margin="4,0,6,0"
+                                            Focusable="False"
+                                            ToolTip="{Binding PinTip}"
+                                            AutomationProperties.Name="{Binding PinTip}"
+                                            Tag="{Binding}"
+                                            Click="SearchPin_Click">
+                                        <TextBlock Style="{StaticResource GlyphStyle}"
+                                                   Text="{Binding PinGlyph}"
+                                                   FontSize="13"
+                                                   Foreground="{DynamicResource SubtextBrush}"/>
+                                        <Button.Visibility>
+                                            <MultiBinding Converter="{StaticResource PinButtonVisibility}">
+                                                <Binding Path="CanPin"/>
+                                                <Binding Path="IsPinned"/>
+                                                <Binding Path="IsMouseOver" RelativeSource="{RelativeSource AncestorType=ListBoxItem}"/>
+                                                <Binding Path="IsSelected"  RelativeSource="{RelativeSource AncestorType=ListBoxItem}"/>
+                                            </MultiBinding>
+                                        </Button.Visibility>
+                                    </Button>
+                                    <Grid Grid.Column="0">
+                                        <TextBlock Style="{StaticResource GlyphStyle}"
+                                                   Text="{Binding Glyph}"
+                                                   FontSize="18"
+                                                   Foreground="{DynamicResource SubtextBrush}"
+                                                   Visibility="{Binding Icon, Converter={StaticResource NullToVisible}}"/>
+                                        <Image Source="{Binding Icon}"
+                                               Width="28" Height="28"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    </Grid>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontSize="13"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding KindLabel}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource SubtextBrush}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+
+                <!-- Shown while the first index build is still running -->
+                <TextBlock x:Name="LoadingText"
+                           Text="Loading apps&#8230;"
+                           Foreground="{DynamicResource SubtextBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Visibility="Collapsed"/>
+            </Grid>
+
+            <!-- ══ Footer ═══════════════════════════════════════════════════ -->
+            <Border x:Name="Footer"
+                    Grid.Row="3"
+                    Background="{DynamicResource FooterBrush}"
+                    BorderBrush="{DynamicResource SeparatorBrush}"
+                    BorderThickness="0,1,0,0"
+                    CornerRadius="0,0,8,8">
+                <Grid x:Name="FooterGrid" Margin="16,7,12,7">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Button x:Name="UserButton"
+                            Grid.Column="0"
+                            Style="{StaticResource FlatButtonStyle}"
+                            HorizontalAlignment="Left"
+                            Padding="6,4"
+                            ToolTip="Account settings"
+                            Click="UserTile_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="28" Height="28">
+                                <!-- Initial, shown until (or unless) the account picture loads. -->
+                                <Border CornerRadius="14" Background="{DynamicResource AccentBrush}">
+                                    <TextBlock x:Name="UserInitial"
+                                               Text="?"
+                                               FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource OnAccentBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <Ellipse x:Name="UserPicture" Visibility="Collapsed"
+                                         Stroke="{DynamicResource BorderBrushSoft}" StrokeThickness="1"/>
+                            </Grid>
+                            <TextBlock x:Name="UserName"
+                                       Text="User"
+                                       FontSize="13"
+                                       VerticalAlignment="Center"
+                                       Margin="10,0,4,0"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxWidth="220"/>
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Right-aligned beside the account in Standard; spread across the footer in Compact. -->
+                    <UniformGrid x:Name="FooterIcons" Grid.Column="1" Rows="1">
+                        <Button x:Name="WindowsStartButton"
+                                Style="{StaticResource IconButtonStyle}"
+                                ToolTip="Open the built-in Windows Start menu"
+                                Click="WindowsStart_Click">
+                            <!-- Outlined, to sit with the line icons beside it rather than outweigh them. -->
+                            <UniformGrid Rows="2" Columns="2" Width="15" Height="15">
+                                <UniformGrid.Resources>
+                                    <Style TargetType="Border">
+                                        <Setter Property="BorderBrush"     Value="{DynamicResource ForegroundBrush}"/>
+                                        <Setter Property="BorderThickness" Value="1.1"/>
+                                        <Setter Property="CornerRadius"    Value="1"/>
+                                    </Style>
+                                </UniformGrid.Resources>
+                                <Border Margin="0,0,1.5,1.5"/>
+                                <Border Margin="1.5,0,0,1.5"/>
+                                <Border Margin="0,1.5,1.5,0"/>
+                                <Border Margin="1.5,1.5,0,0"/>
+                            </UniformGrid>
+                        </Button>
+
+                        <!-- The places chosen in Settings go here, built by RebuildFooterPlaces. -->
+
+                        <Grid x:Name="PowerCell">
+                            <Button x:Name="PowerButton"
+                                    Style="{StaticResource IconButtonStyle}"
+                                    ToolTip="Power"
+                                    AutomationProperties.Name="Power"
+                                    Click="PowerButton_Click">
+                                <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE7E8;" FontSize="16"/>
+                            </Button>
+
+                        </Grid>
+                    </UniformGrid>
+                </Grid>
+            </Border>
+
+        </Grid>
+    </Border>
+</Window>

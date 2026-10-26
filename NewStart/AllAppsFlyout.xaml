@@ -1,0 +1,165 @@
+<Window x:Class="NewStart.AllAppsFlyout"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="All apps"
+        WindowStyle="SingleBorderWindow"
+        AllowsTransparency="False"
+        ResizeMode="NoResize"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        FontFamily="{StaticResource UiFont}"
+        TextOptions.TextFormattingMode="Ideal"
+        Width="340" Height="680">
+
+    <!--
+        A panel beside the menu rather than a page inside it. Its own window, so DWM gives it the
+        same acrylic as the menu; never activated (WS_EX_NOACTIVATE), so the menu keeps the
+        foreground and the keyboard, and clicking in here can never read as focus leaving Start.
+    -->
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            GlassFrameThickness="-1"
+                            ResizeBorderThickness="0"
+                            CornerRadius="0"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Border x:Name="RootBorder"
+            Background="{DynamicResource WindowTintBrush}"
+            CornerRadius="8"
+            ClipToBounds="True">
+        <Grid x:Name="PanelContent">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="ContentTranslate"/>
+            </Grid.RenderTransform>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Grid Grid.Row="0" Margin="20,16,12,6">
+                <StackPanel>
+                    <TextBlock Text="All apps" Style="{StaticResource SectionHeaderStyle}"/>
+                    <TextBlock x:Name="CountText"
+                               FontSize="11"
+                               Margin="0,1,0,0"
+                               Foreground="{DynamicResource SubtextBrush}"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Style="{StaticResource PillButtonStyle}"
+                            Padding="10,4"
+                            Focusable="False"
+                            ToolTip="Jump to a letter"
+                            Click="LetterPickerToggle_Click">
+                        <TextBlock Text="A–Z" FontSize="11"/>
+                    </Button>
+                    <Button Style="{StaticResource IconButtonStyle}"
+                            Width="30" Height="30"
+                            Margin="4,0,0,0"
+                            Focusable="False"
+                            ToolTip="Close"
+                            Click="Close_Click">
+                        <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE711;" FontSize="10"/>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="8,0,6,10">
+
+                <!--
+                    Not focusable, and neither are its rows: focusing anything in a window calls
+                    SetFocus, which activates the window regardless of WS_EX_NOACTIVATE. The menu's
+                    search box keeps the keyboard and drives the selection here instead.
+                -->
+                <ListBox x:Name="AppsList"
+                         Grid.Column="0"
+                         Focusable="False"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                         VirtualizingPanel.ScrollUnit="Pixel"
+                         VirtualizingPanel.CacheLength="1,2"
+                         VirtualizingPanel.CacheLengthUnit="Page"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True"
+                         PreviewMouseLeftButtonUp="AppsList_LeftClick"
+                         MouseRightButtonUp="AppsList_RightClick">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource ListRowStyle}">
+                            <Setter Property="Focusable" Value="False"/>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.HeaderTemplate>
+                                <DataTemplate>
+                                    <!-- Clicking a letter opens the letter grid, as in Windows. -->
+                                    <Button Style="{StaticResource FlatButtonStyle}"
+                                            Focusable="False"
+                                            Padding="0"
+                                            Margin="2,2,0,0"
+                                            HorizontalAlignment="Left"
+                                            ToolTip="Jump to a letter"
+                                            Click="LetterPickerToggle_Click">
+                                        <TextBlock Text="{Binding Name}"
+                                                   Style="{StaticResource AlphaHeaderStyle}"
+                                                   Margin="10,4,10,4"/>
+                                    </Button>
+                                </DataTemplate>
+                            </GroupStyle.HeaderTemplate>
+                        </GroupStyle>
+                    </ListBox.GroupStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Height="34">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="40"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Image Grid.Column="0"
+                                       Source="{Binding Icon}"
+                                       Width="24" Height="24"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding Name}"
+                                           FontSize="13"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!--
+                    Letter grid, laid over the list. A rail of 27 letters down the side does not fit
+                    a menu that is sized to its content; a grid does, at any height.
+                -->
+                <Border x:Name="LetterPicker"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrushSoft}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Margin="4,0,4,0">
+                    <UniformGrid x:Name="LetterGrid"
+                                 Columns="5"
+                                 Margin="12"
+                                 VerticalAlignment="Center"
+                                 HorizontalAlignment="Center"/>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

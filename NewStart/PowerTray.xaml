@@ -1,0 +1,76 @@
+<Window x:Class="NewStart.PowerTray"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Power"
+        WindowStyle="SingleBorderWindow"
+        AllowsTransparency="False"
+        ResizeMode="NoResize"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        FontFamily="{StaticResource UiFont}"
+        TextOptions.TextFormattingMode="Ideal"
+        Width="220" Height="360">
+
+    <!--
+        The power options as a tray pulled out of the menu's side: its own window, as the All apps
+        panel is, so DWM gives it the menu's backdrop, and the same height as the menu so the two
+        read as one surface. Never activated, so the menu keeps the foreground and the keyboard.
+    -->
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            GlassFrameThickness="-1"
+                            ResizeBorderThickness="0"
+                            CornerRadius="0"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Border x:Name="RootBorder"
+            Background="{DynamicResource WindowTintBrush}"
+            CornerRadius="8"
+            ClipToBounds="True">
+        <Grid x:Name="PanelContent">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="ContentTranslate"/>
+            </Grid.RenderTransform>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Text="Power" Style="{StaticResource SectionHeaderStyle}"
+                       Margin="20,16,0,0" VerticalAlignment="Top"/>
+
+            <!--
+                Settled at the bottom, beside the power button that opened them; a taller menu
+                leaves its extra height above. Nothing in here is focusable: focusing anything in a
+                window activates it whatever WS_EX_NOACTIVATE says.
+            -->
+            <StackPanel Grid.Row="2" Margin="8,0,8,10">
+                <StackPanel.Resources>
+                    <Style TargetType="Button" BasedOn="{StaticResource PowerRowStyle}">
+                        <Setter Property="Focusable" Value="False"/>
+                    </Style>
+                </StackPanel.Resources>
+
+                <TextBlock Text="Session" Style="{StaticResource AlphaHeaderStyle}" FontSize="12" Margin="10,0,0,4"/>
+                <Button Tag="&#xE72E;" Content="Lock"     Click="Row_Click" CommandParameter="Lock"/>
+                <Button Tag="&#xE77B;" Content="Sign out" Click="Row_Click" CommandParameter="SignOut"/>
+
+                <Border Height="1" Margin="10,6" Background="{DynamicResource SeparatorBrush}"/>
+
+                <TextBlock Text="Power" Style="{StaticResource AlphaHeaderStyle}" FontSize="12" Margin="10,0,0,4"/>
+                <Button Tag="&#xE708;" Content="Sleep"     Click="Row_Click" CommandParameter="Sleep"/>
+                <Button Tag="&#xE777;" Content="Restart"   Click="Row_Click" CommandParameter="Restart"/>
+                <Button Tag="&#xE7E8;" Content="Shut down" Click="Row_Click" CommandParameter="ShutDown"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>
