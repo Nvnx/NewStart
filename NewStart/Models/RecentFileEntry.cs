@@ -29,6 +29,14 @@ namespace NewStart.Models
         /// <summary>Relative time shown under the file name, e.g. "2h ago".</summary>
         public string Subtitle => SubtitleOverride ?? Humanize(DateTime.Now - LastAccessed);
 
+        /// <summary>For the hover preview: the folder a file is in, or what an app entry is.</summary>
+        public string PreviewLocation => App is not null
+            ? "App"
+            : System.IO.Path.GetDirectoryName(TargetPath) is { Length: > 0 } folder ? folder : TargetPath;
+
+        /// <summary>For the hover preview: when the file was last opened, in full.</summary>
+        public string PreviewWhen => SubtitleOverride ?? $"Opened {LastAccessed:dddd d MMMM yyyy, h:mm tt}";
+
         public BitmapSource? Icon
         {
             get

@@ -24,6 +24,10 @@ namespace NewStart.Models
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum SearchPosition { Top, Bottom }
 
+    /// <summary>Where Recommended sits: under the pinned apps, or in a column of its own beside them.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public enum RecommendedPlacement { Below, Side }
+
     public class AppSettings
     {
         /// <summary>Intercept the Windows key and show this menu instead of the shell's.</summary>
@@ -58,8 +62,31 @@ namespace NewStart.Models
         public bool ShowRecommended  { get; set; } = true;
         public int  RecommendedCount { get; set; } = 6;
 
+        public RecommendedPlacement RecommendedPlacement { get; set; } = RecommendedPlacement.Below;
+
+        /// <summary>Pointing at a Recommended item shows where it is and when it was opened.</summary>
+        public bool RecommendedPreview { get; set; } = true;
+
+        /// <summary>Turn through the pinned apps a page at a time, with dots, instead of scrolling.</summary>
+        public bool PinnedPages { get; set; } = true;
+
+        /// <summary>
+        /// The height the menu was dragged to, in device-independent units; 0 to fit it to the pins
+        /// each time it opens.
+        /// </summary>
+        public double MenuHeight { get; set; }
+
         /// <summary>Show the footer button that opens the built-in Windows Start menu.</summary>
         public bool ShowWindowsStartButton { get; set; } = true;
+
+        /// <summary>
+        /// The Start button's right-click menu, top to bottom: <see cref="WinXEntry.Key"/>s, with
+        /// <see cref="WinXEntry.Divider"/> for a line between groups.
+        /// </summary>
+        public List<string> WinXItems { get; set; } = WinXEntry.Defaults.ToList();
+
+        /// <summary>Standard layout only: the account at the left of the footer. Off, the buttons spread across it.</summary>
+        public bool ShowAccount { get; set; } = true;
 
         /// <summary>
         /// What the footer shows between the Windows Start button and Power, left to right: a
@@ -108,5 +135,8 @@ namespace NewStart.Models
         /// <summary>Legacy flat pin list; migrated into <see cref="PinnedGroups"/> on first run.</summary>
         public List<PinnedApp>   PinnedApps   { get; set; } = new();
         public List<PinnedGroup> PinnedGroups { get; set; } = new();
+
+        /// <summary>The profile last switched to or saved, or null when none has been.</summary>
+        public string? ActiveProfile { get; set; }
     }
 }

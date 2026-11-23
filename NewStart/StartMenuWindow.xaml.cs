@@ -32,7 +32,8 @@ namespace NewStart
         /// group's drop zone border and padding; anything over that would let one more tile wrap
         /// up onto the row.
         /// </summary>
-        private double MenuWidthDip => Settings.PinnedColumns * TileSize + WidthAllowanceDip;
+        private double MenuWidthDip => Settings.PinnedColumns * TileSize + WidthAllowanceDip +
+                                       (RecommendedBeside ? SideColumnDip : 0);
 
         private const double WidthAllowanceDip = 58;
 
@@ -42,7 +43,10 @@ namespace NewStart
         private const double CompactMinHeightDip = 220;
 
         private double FloorHeightDip => IsCompact ? CompactMinHeightDip : MinHeightDip;
-        private const double MaxHeightDip  = 700;
+        private const double DefaultMaxHeightDip = 700;
+
+        /// <summary>The tallest the menu gets on its own; taller still when it has been dragged taller.</summary>
+        private double MaxHeightDip => Math.Max(DefaultMaxHeightDip, Settings.MenuHeight);
         private const double TaskbarGapDip = 10;
 
         private const int TileSize    = 86;
@@ -78,7 +82,7 @@ namespace NewStart
         private readonly ThemeService        _theme;
 
         // ── Search ───────────────────────────────────────────────────────────
-        private readonly ObservableCollection<SearchResultItem> _searchResults = new();
+        private readonly BulkObservableCollection<SearchResultItem> _searchResults = new();
         private readonly DispatcherTimer _searchDebounce;
         private CancellationTokenSource? _searchCts;
         private int  _searchGeneration;
@@ -432,6 +436,85 @@ namespace NewStart
             MotionBlur.Prepare();
 
             _ = RefreshRecommended();
+
+            if (_index.IsLoaded) ScheduleWarmUp();
+        }
+
+        private DispatcherTimer? _warmUpTimer;
+
+        /// <summary>A warm-up a little while from now, once the app has settled; any already waiting is reset.</summary>
+        private void ScheduleWarmUp()
+        {
+            _warmUpTimer ??= new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(1.5) };
+            _warmUpTimer.Tick -= OnWarmUpTick;
+            _warmUpTimer.Tick += OnWarmUpTick;
+            _warmUpTimer.Stop();
+            _warmUpTimer.Start();
+        }
+
+        private void OnWarmUpTick(object? sender, EventArgs e)
+        {
+            _warmUpTimer?.Stop();
+            WarmUp();
+        }
+
+        /// <summary>
+        /// Goes through the cloaked half of an opening while the menu is put away: shown, cloaked,
+        /// where it would open, the pinned grid built and laid out and the All apps tiles prepared,
+        /// then hidden again — cloaked and hidden, just as a closed menu is left. Nothing reaches
+        /// the screen, and the window is never activated.
+        /// <para>
+        /// What it saves is the first opening after start-up, or after the app list changes. That
+        /// opening used to pay for the first layout of every template and for code not yet
+        /// compiled, inside its first frames (110–310ms ones were logged); and a few hundred
+        /// milliseconds later it froze for half a second building the All apps tiles, while the
+        /// pointer was already on its way to something. <see cref="Prewarm"/> cannot do this: it
+        /// lays out a window that has never been shown, and content laid out like that does not
+        /// paint.
+        /// </para>
+        /// </summary>
+        private void WarmUp()
+        {
+            if (_state != State.Hidden || !_index.IsLoaded || _hwnd == IntPtr.Zero) return;
+            if (!_pinnedDirty && (_allAppsPrepared || !IsCompact)) return;
+
+            var  clock     = Stopwatch.StartNew();
+            bool activates = ShowActivated;
+
+            try
+            {
+                ShowActivated     = false;
+                _placementMonitor = PrimaryMonitor();
+
+                EnsureWindowStyles();
+                PositionWindow();
+                Cloak(true);
+                Show();
+
+                EnsurePinnedBuilt();
+                UpdateLayout();
+                FitHeightToContent();
+
+                if (_view != View.AllApps) BuildAllAppsTiles();
+            }
+            catch (Exception ex)
+            {
+                LogService.Warn($"Warming the menu up failed: {ex.Message}");
+            }
+            finally
+            {
+                // The menu may have been asked open while this ran; then it is no longer ours to hide.
+                if (_state == State.Hidden)
+                {
+                    Cloak(true);
+                    base.Hide();
+                    _placementMonitor = IntPtr.Zero;
+                }
+
+                ShowActivated = activates;
+            }
+
+            LogService.Debug($"Menu warmed up in {clock.ElapsedMilliseconds}ms.");
         }
 
         protected override void OnClosing(CancelEventArgs e)
@@ -754,7 +837,7 @@ namespace NewStart
         /// </summary>
         private double DesiredHeightDip => _heightDip;
 
-        private double _heightDip = MaxHeightDip;
+        private double _heightDip = DefaultMaxHeightDip;
 
         /// <summary>
         /// Sizes the window to what it is showing, between <see cref="FloorHeightDip"/> and
@@ -785,15 +868,36 @@ namespace NewStart
             }
 
             double natural = PinnedNaturalHeightDip();
-            double fitted  = Math.Clamp(natural, FloorHeightDip, MaxHeightDip);
+            double fitted  = PinnedHeightDip();
 
             LogService.Debug($"Menu height: content wants {natural:0}, fitted to {fitted:0} (was {_heightDip:0}).");
             SetHeight(fitted);
         }
 
-        /// <summary>The height the menu needs to show every pin without scrolling, as laid out now.</summary>
-        private double PinnedNaturalHeightDip() =>
-            Math.Ceiling(RootBorder.ActualHeight - PinnedScroll.ViewportHeight + PinnedScroll.ExtentHeight);
+        /// <summary>
+        /// The height for Pinned: what it was dragged to, if it has been, otherwise enough for every
+        /// pin, within the floor and the maximum either way.
+        /// </summary>
+        private double PinnedHeightDip() =>
+            Math.Clamp(Settings.MenuHeight > 0 ? Settings.MenuHeight : PinnedNaturalHeightDip(),
+                       FloorHeightDip, MaxHeightDip);
+
+        /// <summary>
+        /// The height the menu needs to show every pin without scrolling, as laid out now — and,
+        /// with Recommended in its own column, every item there too. The space added under the last
+        /// page of pins is left out; it is only there so that page can be scrolled to the top.
+        /// </summary>
+        private double PinnedNaturalHeightDip()
+        {
+            double pins = RootBorder.ActualHeight - PinnedScroll.ViewportHeight +
+                          PinnedScroll.ExtentHeight - _lastPagePadDip;
+
+            if (RecommendedBeside && RecommendedSideColumn.IsVisible)
+                pins = Math.Max(pins, RootBorder.ActualHeight - RecommendedSideScroll.ViewportHeight +
+                                      RecommendedSideScroll.ExtentHeight);
+
+            return Math.Ceiling(pins);
+        }
 
         private void SetHeight(double fitted)
         {
@@ -907,6 +1011,7 @@ namespace NewStart
 
             EnsureWindowStyles();
             PositionWindow();
+            PlaceResizeGrip();
 
             // Cloaked before it is shown and uncloaked a frame later, once the tiles are built
             // and painted, so the opening is of a finished menu rather than of an empty pane that
@@ -932,6 +1037,8 @@ namespace NewStart
             EnsurePinnedBuilt();
             UpdateLayout();
             FitHeightToContent();
+            ResetPinnedPage();
+            RefreshFooterToggles();
 
             NativeMethods.ForceForeground(_hwnd);
             Activate();
@@ -945,7 +1052,17 @@ namespace NewStart
 
             RevealOnNextFrame();
 
-            Dispatcher.InvokeAsync(() =>
+            Dispatcher.InvokeAsync(() => _ = FinishOpeningAsync(), DispatcherPriority.Input);
+        }
+
+        /// <summary>
+        /// The rest of opening, once the window is up: the keyboard, the held keystrokes, and
+        /// getting All apps ready. Asynchronous so that a fight over the foreground never holds the
+        /// UI thread while the menu is rising.
+        /// </summary>
+        private async Task FinishOpeningAsync()
+        {
+            try
             {
                 if (_state is not (State.Opening or State.Open)) return;
 
@@ -953,7 +1070,8 @@ namespace NewStart
                 // holds the keyboard; check both rather than assume the calls above landed.
                 if (!HoldsForeground)
                 {
-                    TakeForeground();
+                    await TakeForegroundAsync();
+                    if (_state is not (State.Opening or State.Open)) return;
                     Activate();
                 }
 
@@ -961,11 +1079,12 @@ namespace NewStart
                 Keyboard.Focus(SearchBox);
 
                 bool ready = HoldsForeground && SearchBox.IsKeyboardFocused;
-                string state = $"foreground={HoldsForeground}, search box focused={SearchBox.IsKeyboardFocused}, " +
-                               $"foreground window {NativeMethods.DescribeForegroundWindow()}";
 
-                if (ready) LogService.Debug($"Menu ready for typing ({state}).");
-                else       LogService.Warn($"Menu open but not ready for typing ({state}).");
+                // Who holds the foreground is only worth asking when it is not us.
+                if (ready) LogService.Debug("Menu ready for typing.");
+                else       LogService.Warn($"Menu open but not ready for typing (foreground={HoldsForeground}, " +
+                                           $"search box focused={SearchBox.IsKeyboardFocused}, " +
+                                           $"foreground window {NativeMethods.DescribeForegroundWindow()}).");
 
                 // Before the held keystrokes are let go, so they come here rather than following
                 // the foreground into the shell's hidden search window.
@@ -976,7 +1095,11 @@ namespace NewStart
 
                 // Once the menu has settled, get All apps ready so the first expansion is smooth.
                 if (!_allAppsPrepared) StartPrepareTimer();
-            }, DispatcherPriority.Input);
+            }
+            catch (Exception ex)
+            {
+                LogService.Warn($"Finishing the opening failed: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -1053,7 +1176,12 @@ namespace NewStart
         /// </para>
         /// </summary>
         private void AnimateOpen() =>
-            SlideTo(0, OpenMs, EaseOut, () => { if (_state == State.Opening) _state = State.Open; }, fromOffscreen: true);
+            SlideTo(0, OpenMs, EaseOut, () =>
+            {
+                if (_state != State.Opening) return;
+                _state = State.Open;
+                FlushHeldSearch();
+            }, fromOffscreen: true);
 
         /// <param name="reason">
         /// Recorded in the log. "The menu closed" is not a useful diagnosis on its own — closing
@@ -1243,12 +1371,23 @@ namespace NewStart
             return hit;
         }
 
-        private void ReassertForeground()
+        private async void ReassertForeground()
         {
             if (_state is not (State.Open or State.Opening) || _hwnd == IntPtr.Zero) return;
             if (HoldsForeground) return;   // not IsActive, which can be true while another window has it
 
-            TakeForeground();
+            try
+            {
+                await TakeForegroundAsync();
+            }
+            catch (Exception ex)
+            {
+                LogService.Warn($"Taking the foreground back failed: {ex.Message}");
+            }
+
+            // The menu may have gone while that waited.
+            if (_state is not (State.Open or State.Opening)) return;
+
             Activate();
 
             // Taking the foreground back does not hand the keyboard back to the search box.
@@ -1270,42 +1409,57 @@ namespace NewStart
         /// complete Alt tap and none of them opens its menu bar.
         /// </para>
         /// </summary>
-        private bool TakeForeground()
+        private async Task<bool> TakeForegroundAsync()
         {
             if (HoldsForeground) return true;
 
             NativeMethods.ForceForeground(_hwnd);
             if (HoldsForeground) return true;
 
-            string refusedBy = NativeMethods.DescribeForegroundWindow();
+            // One attempt at a time: two would interleave their Alt presses.
+            if (_takingForeground) return false;
+            _takingForeground = true;
 
-            // The injected press is queued, and passes through the keyboard hook's own thread
-            // before Windows acts on it; asking for the foreground straight after sending it asked
-            // before Alt was down, and was refused all the same. Wait until Windows sees it held.
-            NativeMethods.SendTaggedKey(NativeMethods.VK_MENU, keyUp: false, extended: false);
-
-            var waited = Stopwatch.StartNew();
-            while ((NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) == 0 &&
-                   waited.ElapsedMilliseconds < 60)
-                Thread.Sleep(1);
-
-            NativeMethods.SetForegroundWindow(_hwnd);
-            NativeMethods.SendTaggedKey(NativeMethods.VK_MENU, keyUp: true, extended: false);
-
-            string via = "the Alt unlock";
-
-            if (!HoldsForeground)
+            try
             {
-                // The last resort Windows keeps for exactly this: switching to a window on the
-                // user's behalf, which the foreground lock does not apply to.
-                NativeMethods.SwitchToThisWindow(_hwnd, true);
-                via = "SwitchToThisWindow";
-            }
+                string refusedBy = NativeMethods.DescribeForegroundWindow();
 
-            bool held = HoldsForeground;
-            LogService.Info($"Foreground refused by {refusedBy}; {(held ? $"taken via {via}" : "every route refused")}.");
-            return held;
+                // The injected press is queued, and passes through the keyboard hook's own thread
+                // before Windows acts on it; asking for the foreground straight after sending it
+                // asked before Alt was down, and was refused all the same. Wait until Windows sees
+                // it held — yielding between looks rather than sleeping, which held the UI thread
+                // for up to 60ms in the middle of the opening slide.
+                NativeMethods.SendTaggedKey(NativeMethods.VK_MENU, keyUp: false, extended: false);
+
+                var waited = Stopwatch.StartNew();
+                while ((NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) == 0 &&
+                       waited.ElapsedMilliseconds < 60)
+                    await Dispatcher.Yield(DispatcherPriority.Input);
+
+                NativeMethods.SetForegroundWindow(_hwnd);
+                NativeMethods.SendTaggedKey(NativeMethods.VK_MENU, keyUp: true, extended: false);
+
+                string via = "the Alt unlock";
+
+                if (!HoldsForeground)
+                {
+                    // The last resort Windows keeps for exactly this: switching to a window on the
+                    // user's behalf, which the foreground lock does not apply to.
+                    NativeMethods.SwitchToThisWindow(_hwnd, true);
+                    via = "SwitchToThisWindow";
+                }
+
+                bool held = HoldsForeground;
+                LogService.Info($"Foreground refused by {refusedBy}; {(held ? $"taken via {via}" : "every route refused")}.");
+                return held;
+            }
+            finally
+            {
+                _takingForeground = false;
+            }
         }
+
+        private bool _takingForeground;
 
         /// <summary>Keeps the menu open for as long as <paramref name="menu"/> is up.</summary>
         private void GuardDeactivation(ContextMenu menu)
@@ -1344,6 +1498,9 @@ namespace NewStart
                 _pinnedDirty = true;
                 if (IsMenuOpen) EnsurePinnedBuilt();
                 LoadingText.Visibility = Visibility.Collapsed;
+
+                // Rebuilt now, while it is put away, rather than in the next opening.
+                if (_prewarmed) ScheduleWarmUp();
             }, DispatcherPriority.Background);
 
         /// <summary>
@@ -1417,26 +1574,75 @@ namespace NewStart
                 return;
             }
 
+            // Enough for the list More opens up, read in one go so opening it is instant.
+            int wanted = Settings.RecommendedCount * RecommendedExpansion;
+
             List<RecentFileEntry> files;
-            try   { files = await _recent.GetRecentFilesAsync(Settings.RecommendedCount); }
+            try   { files = await _recent.GetRecentFilesAsync(wanted); }
             catch { return; }
 
             // Windows only fills the Recent Items folder when "show recently opened items" is on.
             // Rather than leave a dead panel, top the strip up with the apps this menu has launched
             // most, which is the other half of what Windows' own Recommended shows.
-            if (files.Count < Settings.RecommendedCount)
-                files.AddRange(FrequentApps(Settings.RecommendedCount - files.Count,
-                                            files.Select(f => f.TargetPath)));
+            if (files.Count < wanted)
+                files.AddRange(FrequentApps(wanted - files.Count, files.Select(f => f.TargetPath)));
 
             // The setting may have been switched off while the files were being read.
             if (!Settings.ShowRecommended) return;
 
-            RecommendedList.ItemsSource   = files;
+            _recommended         = files;
+            _recommendedExpanded = false;
+            MoreRecentChevron.BeginAnimation(RotateTransform.AngleProperty, null);
+            MoreRecentChevron.Angle = 0;
+            ShowRecommended();
             RecommendedSection.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             // Normally ready long before the menu opens; the first opening after start-up can beat
             // it, and would otherwise stay sized for a menu without the strip.
             if (IsMenuOpen) _ = Dispatcher.InvokeAsync(FitHeightToContent, DispatcherPriority.Loaded);
+        }
+
+        // ── Recommended, folded and open ─────────────────────────────────────
+
+        /// <summary>How many times the usual number of items More opens the list up to.</summary>
+        private const int RecommendedExpansion = 3;
+
+        private List<RecentFileEntry> _recommended = new();
+
+        /// <summary>Whether More has been clicked since the menu last closed.</summary>
+        private bool _recommendedExpanded;
+
+        /// <summary>
+        /// The usual handful of items, or all of them once More is clicked — when the button reads
+        /// Less, with its arrow turned to point down.
+        /// </summary>
+        private void ShowRecommended()
+        {
+            int shown = _recommendedExpanded ? _recommended.Count : Math.Max(1, Settings.RecommendedCount);
+            RecommendedList.ItemsSource = _recommended.Take(shown).ToList();
+
+            // Nothing more to show: More would only swap the label.
+            MoreRecentButton.Visibility = _recommended.Count > Settings.RecommendedCount
+                ? Visibility.Visible : Visibility.Collapsed;
+
+            MoreRecentText.Text = _recommendedExpanded ? "Less" : "More";
+            System.Windows.Automation.AutomationProperties.SetName(MoreRecentButton,
+                _recommendedExpanded ? "Show fewer recommended items" : "Show more recommended items");
+        }
+
+        private void MoreRecent_Click(object sender, RoutedEventArgs e)
+        {
+            _recommendedExpanded = !_recommendedExpanded;
+            ShowRecommended();
+
+            MoreRecentChevron.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(_recommendedExpanded ? 90 : 0, TimeSpan.FromMilliseconds(150))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
+
+            // The list grows or shrinks by whole rows; let the menu follow it.
+            _ = Dispatcher.InvokeAsync(FitHeightToContent, DispatcherPriority.Loaded);
         }
 
         private IEnumerable<RecentFileEntry> FrequentApps(int count, IEnumerable<string> exclude)
@@ -2563,7 +2769,7 @@ namespace NewStart
             ExpandLabel.Text = "All apps";
 
             TransitionTo(View.Pinned,
-                         targetHeight: () => Math.Clamp(PinnedNaturalHeightDip(), FloorHeightDip, MaxHeightDip),
+                         targetHeight: PinnedHeightDip,
                          CollapseMs);
         }
 
@@ -2736,16 +2942,19 @@ namespace NewStart
         {
             bool compact = IsCompact;
 
-            UserButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            // Without the account the buttons spread across the whole footer, as in Compact.
+            bool spread = compact || !Settings.ShowAccount;
+
+            UserButton.Visibility = spread ? Visibility.Collapsed : Visibility.Visible;
 
             // Collapsed rather than hidden, so the footer's even spacing closes over the gap.
             WindowsStartButton.Visibility = Settings.ShowWindowsStartButton ? Visibility.Visible : Visibility.Collapsed;
             RebuildFooterPlaces();
 
-            Grid.SetColumn(FooterIcons, compact ? 0 : 1);
-            Grid.SetColumnSpan(FooterIcons, compact ? 2 : 1);
-            FooterIcons.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
-            FooterGrid.Margin = compact ? new Thickness(10, 6, 10, 6) : new Thickness(16, 7, 12, 7);
+            Grid.SetColumn(FooterIcons, spread ? 0 : 1);
+            Grid.SetColumnSpan(FooterIcons, spread ? 2 : 1);
+            FooterIcons.HorizontalAlignment = spread ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+            FooterGrid.Margin = spread ? new Thickness(10, 6, 10, 6) : new Thickness(16, 7, 12, 7);
 
             AppsLetterButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
 
@@ -2759,6 +2968,9 @@ namespace NewStart
             PinnedHeader.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
             ApplySearchPosition(compact);
+            ApplyRecommendedPlacement();
+            ApplyPinnedPaging();
+            Resources["RecommendedPreview"] = Settings.RecommendedPreview;
 
             if (!compact)
             {
@@ -2817,8 +3029,14 @@ namespace NewStart
         /// </summary>
         private void PrepareAllAppsGrid()
         {
-            if (_allAppsPrepared || !IsCompact || !_index.IsLoaded) return;
             if (_state != State.Open || _view == View.AllApps) return;
+            BuildAllAppsTiles();
+        }
+
+        /// <summary>The work of <see cref="PrepareAllAppsGrid"/>, for a shown window, open or warming up.</summary>
+        private void BuildAllAppsTiles()
+        {
+            if (_allAppsPrepared || !IsCompact || !_index.IsLoaded) return;
 
             _allAppsPrepared = true;
             var clock = Stopwatch.StartNew();
@@ -2939,6 +3157,9 @@ namespace NewStart
             SetVisible(SearchView,  view == View.Search,  animate);
 
             if (view == View.Pinned) EnsurePinnedBuilt();
+
+            // The height can only be dragged for Pinned; the other views take the maximum.
+            ResizeGrip.IsHitTestVisible = view == View.Pinned;
 
             // The height was fitted to the pinned grid when the menu opened. A short grid left the
             // results list a sliver with nothing visible in it, so a search gets the full height,
@@ -3072,13 +3293,42 @@ namespace NewStart
 
         // ── Search ───────────────────────────────────────────────────────────
 
+        /// <summary>
+        /// Typed while the menu was still rising, and not yet acted on. Switching to the results
+        /// and filling them in is a layout pass of the whole menu, and done mid-rise it was the
+        /// longest frame of the opening; the text shows in the box at once and the results follow
+        /// the moment the menu lands.
+        /// </summary>
+        private bool _searchHeldForRise;
+
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchBox.Text)
+                ? Visibility.Visible : Visibility.Collapsed;
+
+            if (_state == State.Opening && _frameStep is not null && SearchBox.Text.Length > 0)
+            {
+                _searchHeldForRise = true;
+                return;
+            }
+
+            _searchHeldForRise = false;
+            ApplySearchText();
+        }
+
+        /// <summary>Acts on text held back during the rise, if there is any.</summary>
+        private void FlushHeldSearch()
+        {
+            if (!_searchHeldForRise) return;
+
+            _searchHeldForRise = false;
+            ApplySearchText();
+        }
+
+        private void ApplySearchText()
         {
             var text  = SearchBox.Text;
             var query = SearchQuery.Parse(text);
-
-            SearchPlaceholder.Visibility = string.IsNullOrEmpty(text)
-                ? Visibility.Visible : Visibility.Collapsed;
 
             _searchDebounce.Stop();
             _searchCts?.Cancel();
@@ -3127,14 +3377,27 @@ namespace NewStart
 
         private void RenderLocalResults(SearchQuery query)
         {
-            _searchResults.Clear();
+            // Gathered first and handed over in one go: one change for the list to lay out, not one
+            // per row.
+            var results = new List<SearchResultItem>();
+
+            // A sum or a conversion is answered first, on an open search only.
+            if (query.Scope == SearchScope.All && QuickAnswer.For(query.Term) is { } answer)
+            {
+                results.Add(new SearchResultItem
+                {
+                    Name   = answer.Shown,
+                    Target = answer.Value,
+                    Kind   = SearchResultKind.Answer,
+                });
+            }
 
             int apps = ResultsOf(query, SearchScope.Apps, 6, 24);
             if (apps > 0)
             {
                 foreach (var app in _index.Search(query.Term, apps, Settings.LaunchCounts))
                 {
-                    _searchResults.Add(new SearchResultItem
+                    results.Add(new SearchResultItem
                     {
                         Name    = app.Name,
                         Target  = app.Id,
@@ -3148,12 +3411,13 @@ namespace NewStart
             int settings = ResultsOf(query, SearchScope.Settings, 4, 16);
             if (settings > 0)
                 foreach (var setting in SystemSettingsCatalog.Search(query.Term, settings))
-                    _searchResults.Add(setting);
+                    results.Add(setting);
 
-            _localResultCount = _searchResults.Count;
-            MarkPinned(_searchResults);
+            _localResultCount = results.Count;
+            MarkPinned(results);
 
-            AppendWebResult(query);
+            AppendWebResult(results, query);
+            _searchResults.ReplaceAll(results);
 
             SearchStatusText.Text = query.Scope switch
             {
@@ -3170,12 +3434,12 @@ namespace NewStart
         /// The web row: offered on every open search when the setting is on, and always when the
         /// search has been narrowed to the web — asking for it by name is reason enough.
         /// </summary>
-        private void AppendWebResult(SearchQuery query)
+        private void AppendWebResult(List<SearchResultItem> results, SearchQuery query)
         {
             bool wanted = query.Scope == SearchScope.Web || (query.Scope == SearchScope.All && Settings.SearchWeb);
             if (!wanted || query.IsEmpty) return;
 
-            _searchResults.Add(new SearchResultItem
+            results.Add(new SearchResultItem
             {
                 Name   = $"Search {SearchEngines.DisplayName(Settings.SearchEngine)} " +
                          $"for “{query.Term}”",
@@ -3259,21 +3523,21 @@ namespace NewStart
             int selected = SearchResultsList.SelectedIndex;
 
             // Drop the previous batch, keeping the instant local results untouched at the top.
-            for (int i = _searchResults.Count - 1; i >= _localResultCount; i--)
-                _searchResults.RemoveAt(i);
+            var results = _searchResults.Take(_localResultCount).ToList();
 
             var seen = new HashSet<string>(
-                _searchResults.Select(r => r.Target), StringComparer.OrdinalIgnoreCase);
+                results.Select(r => r.Target), StringComparer.OrdinalIgnoreCase);
 
             foreach (var file in files)
             {
                 if (!seen.Add(file.Target)) continue;
-                _searchResults.Add(file);
+                results.Add(file);
             }
 
             MarkPinned(files);
 
-            AppendWebResult(query);
+            AppendWebResult(results, query);
+            _searchResults.ReplaceAll(results);
 
             SearchStatusText.Text = _searchResults.Count switch
             {
@@ -3296,6 +3560,9 @@ namespace NewStart
         /// <summary>The search box's own keys: true when <paramref name="key"/> was one of them.</summary>
         private bool HandleSearchKey(Key key, ModifierKeys modifiers)
         {
+            // Enter or an arrow during the rise acts on results; have them first.
+            FlushHeldSearch();
+
             switch (key)
             {
                 case Key.Escape:
@@ -3466,6 +3733,11 @@ namespace NewStart
                     _launcher.OpenWebSearch(web.Target);
                     break;
 
+                case SearchResultItem { Kind: SearchResultKind.Answer } answer:
+                    try   { Clipboard.SetText(answer.Target); }
+                    catch (Exception ex) { LogService.Warn($"Could not copy the answer: {ex.Message}"); }
+                    break;
+
                 case SearchResultItem result:
                     _launcher.LaunchPath(result.Target);
                     break;
@@ -3487,12 +3759,6 @@ namespace NewStart
             }
 
             Dismiss(animated: true, reason: "launch");
-        }
-
-        private void MoreRecent_Click(object sender, RoutedEventArgs e)
-        {
-            if (!TryStart("explorer.exe", "shell:Recent")) _launcher.OpenUrl("shell:Recent");
-            Dismiss(animated: true, reason: "more recent");
         }
 
         private void RecentFile_Click(object sender, RoutedEventArgs e)
@@ -3597,6 +3863,8 @@ namespace NewStart
             var menu = new ContextMenu();
             var path = filePath ?? app?.FilePath;
 
+            if (app is not null) AddJumpList(menu, app);
+
             menu.Items.Add(MenuItemFor("Open", () =>
             {
                 if (app is not null)       Launch(app);
@@ -3642,6 +3910,85 @@ namespace NewStart
 
             GuardDeactivation(menu);
             return menu;
+        }
+
+        private const int JumpListLength = 8;
+
+        /// <summary>
+        /// The files the app opened lately, as on its taskbar jump list, above the rest of the
+        /// menu under a heading of their own. Nothing at all for an app Windows keeps no list for.
+        /// <para>
+        /// Read on the shell thread and added once ready, rather than before the menu opens: it is
+        /// COM calls and a file check per entry, and one entry on a sleeping share held the whole
+        /// UI for as long as that share took to answer. Normally it lands before the menu has
+        /// finished fading in.
+        /// </para>
+        /// </summary>
+        private void AddJumpList(ContextMenu menu, AppEntry app)
+        {
+            string id = app.Id;
+
+            ShellWorker.Run(() => (Recent: JumpLists.For(id, JumpListLength), Tasks: JumpLists.Tasks(id, JumpListLength)))
+                .ContinueWith(t =>
+                {
+                    if (!t.IsCompletedSuccessfully) return;
+
+                    var (recent, tasks) = t.Result;
+                    if (recent.Count == 0 && tasks.Count == 0) return;
+
+                    int at = 0;
+                    at = InsertJumpListSection(menu, at, "Recent", recent);
+                    at = InsertJumpListSection(menu, at, "Tasks", tasks);
+                    menu.Items.Insert(at, new Separator());
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        /// <returns>The index after the last item inserted.</returns>
+        private int InsertJumpListSection(ContextMenu menu, int at, string heading, List<JumpLists.Item> entries)
+        {
+            if (entries.Count == 0) return at;
+
+            menu.Items.Insert(at++, new MenuItem
+            {
+                Header     = heading,
+                IsEnabled  = false,
+                FontWeight = FontWeights.SemiBold,
+            });
+
+            foreach (var entry in entries)
+            {
+                var item = MenuItemFor(entry.Name, () =>
+                {
+                    OpenJumpListItem(entry);
+                    Dismiss(animated: true, reason: "launch");
+                }, entry.IsFolder ? Glyph.Folder : Glyph.File);
+                item.ToolTip = entry.Arguments.Length > 0 ? $"{entry.Path} {entry.Arguments}" : entry.Path;
+                menu.Items.Insert(at++, item);
+            }
+
+            return at;
+        }
+
+        private void OpenJumpListItem(JumpLists.Item entry)
+        {
+            if (entry.Arguments.Length == 0)
+            {
+                _launcher.LaunchPath(entry.Path);
+                return;
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo(entry.Path, entry.Arguments)
+                {
+                    UseShellExecute  = true,
+                    WorkingDirectory = entry.WorkingDirectory,
+                });
+            }
+            catch (Exception ex)
+            {
+                LogService.Warn($"Could not open jump list item {entry.Name}: {ex.Message}");
+            }
         }
 
         /// <summary>The menu for a pinned file, folder, website or Settings page.</summary>
@@ -3788,6 +4135,7 @@ namespace NewStart
             public const string Rename = "\uE8AC";
             public const string Uninstall = "\uE74D";
             public const string Resize    = "\uE740";
+            public const string File      = "\uE8A5";
         }
 
         private MenuItem MenuItemFor(string header, Action action, string? glyph = null)
@@ -3958,12 +4306,14 @@ namespace NewStart
             foreach (var old in FooterIcons.Children.OfType<Button>().Where(b => b.Tag is FooterPlace or CustomFooterButton).ToList())
                 FooterIcons.Children.Remove(old);
 
+            _toggleRefreshers.Clear();
+
             int at = FooterIcons.Children.IndexOf(PowerCell);
 
             foreach (var key in Settings.FooterButtons)
             {
                 Button? button =
-                    FooterPlace.Find(key) is { } place ? BuildPlaceButton(place) :
+                    FooterPlace.Find(key) is { } place ? (place.IsToggle ? BuildToggleButton(place) : BuildPlaceButton(place)) :
                     Settings.CustomFooterButtons.FirstOrDefault(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase))
                         is { } custom ? BuildCustomFooterButton(custom) : null;
 
@@ -4056,13 +4406,19 @@ namespace NewStart
         /// </summary>
         private void OpenFooterPlace(FooterPlace place)
         {
+            if (place.Key == "QuickSettings")
+            {
+                OpenQuickSettings();
+                return;
+            }
+
             if (place.Key == "Terminal")
             {
-                if (!TryStart("wt.exe")) TryStart("powershell.exe");
+                OpenTerminal(elevated: false);
             }
             else if (place.IsShellFolder)
             {
-                if (!TryStart("explorer.exe", place.Target)) _launcher.OpenUrl(place.Target);
+                if (!TryStart(SystemPaths.Resolve("explorer.exe"), place.Target)) _launcher.OpenUrl(place.Target);
             }
             else
             {
@@ -4076,7 +4432,7 @@ namespace NewStart
         {
             try
             {
-                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(SystemPaths.Resolve(target)) { UseShellExecute = true });
                 return true;
             }
             catch { return false; }

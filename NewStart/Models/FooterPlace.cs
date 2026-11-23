@@ -17,6 +17,9 @@ namespace NewStart.Models
     {
         public bool IsShellFolder => Target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>A switch rather than a place: it flips something and the menu stays up.</summary>
+        public bool IsToggle => Target.StartsWith("toggle:", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>Every place on offer, in the order the footer shows them.</summary>
         public static readonly IReadOnlyList<FooterPlace> All = new FooterPlace[]
         {
@@ -33,6 +36,11 @@ namespace NewStart.Models
             new("TaskManager",  "Task Manager",  "", "taskmgr.exe"),
             new("ControlPanel", "Control Panel", "", "control.exe"),
             new("Settings",     "Settings",      "", "ms-settings:"),
+            new("Wifi",          "Wi-Fi",          "", "toggle:wifi"),
+            new("Bluetooth",     "Bluetooth",      "", "toggle:bluetooth"),
+            new("Volume",        "Volume",         "", "toggle:volume"),
+            new("DarkMode",      "Dark mode",      "", "toggle:theme"),
+            new("QuickSettings", "Quick settings", "", "ms-actioncenter:controlcenter/&showFooter=true"),
         };
 
         /// <summary>What the footer carried before it could be changed, and still does by default.</summary>

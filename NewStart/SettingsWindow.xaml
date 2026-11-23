@@ -408,6 +408,63 @@
 
                 <StackPanel x:Name="SettingsList">
 
+                    <!-- ── Profiles ────────────────────────────────────── -->
+                    <ContentControl Style="{StaticResource GroupHeaderStyle}" Content="Profiles"/>
+
+                    <ctl:SettingsCard x:Name="ProfileCard"
+                                      Glyph="&#xE748;"
+                                      Header="Profile"
+                                      Description="Save everything on this page, and your pins, as a profile to switch back to later.">
+                        <ComboBox x:Name="ProfileCombo"
+                                  Style="{StaticResource ComboStyle}"
+                                  AutomationProperties.Name="Switch to profile"
+                                  SelectionChanged="ProfileCombo_SelectionChanged"/>
+                        <ctl:SettingsCard.Details>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="UpdateProfileButton"
+                                            Style="{StaticResource ActionButtonStyle}"
+                                            Margin="0,0,8,0"
+                                            Content="Save changes"
+                                            Click="UpdateProfile_Click"/>
+                                    <Button x:Name="NewProfileButton"
+                                            Style="{StaticResource ActionButtonStyle}"
+                                            Content="Save as new…"
+                                            Click="NewProfile_Click"/>
+                                    <Button x:Name="DeleteProfileButton"
+                                            Style="{StaticResource ActionButtonStyle}"
+                                            Margin="8,0,0,0"
+                                            Content="Delete"
+                                            Click="DeleteProfile_Click"/>
+                                </StackPanel>
+
+                                <StackPanel x:Name="ProfileNamePanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                    <TextBlock Text="Name" Style="{StaticResource NoteStyle}" Margin="14,0,0,4"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBox x:Name="ProfileNameBox"
+                                                 Style="{StaticResource PillBoxStyle}"
+                                                 Width="220"
+                                                 MaxLength="60"
+                                                 KeyDown="ProfileNameBox_KeyDown"/>
+                                        <Button Style="{StaticResource ActionButtonStyle}"
+                                                Margin="8,0,0,0"
+                                                Content="Save"
+                                                Click="ConfirmProfile_Click"/>
+                                        <Button Style="{StaticResource ActionButtonStyle}"
+                                                Margin="8,0,0,0"
+                                                Content="Cancel"
+                                                Click="CancelProfile_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <TextBlock x:Name="ProfileStatus"
+                                           Style="{StaticResource NoteStyle}"
+                                           Margin="14,8,0,0"
+                                           Visibility="Collapsed"/>
+                            </StackPanel>
+                        </ctl:SettingsCard.Details>
+                    </ctl:SettingsCard>
+
                     <!-- ── Opening ─────────────────────────────────────── -->
                     <ContentControl Style="{StaticResource GroupHeaderStyle}" Content="Opening"/>
 
@@ -529,8 +586,66 @@
                         <CheckBox x:Name="ShowRecommendedCheck" Style="{StaticResource ToggleSwitchStyle}"/>
                     </ctl:SettingsCard>
 
+                    <ctl:SettingsCard Glyph="&#xE89F;"
+                                      Header="Recommended position"
+                                      Description="Beside Pinned makes the menu wider and lists the items in one column.">
+                        <ComboBox x:Name="RecommendedPlacementCombo" Style="{StaticResource ComboStyle}">
+                            <ComboBoxItem Tag="Below" Content="Under Pinned"/>
+                            <ComboBoxItem Tag="Side"  Content="Beside Pinned"/>
+                        </ComboBox>
+                    </ctl:SettingsCard>
+
+                    <ctl:SettingsCard Glyph="&#xE8A1;"
+                                      Header="Recommended preview"
+                                      Description="Pointing at an item shows which folder it is in and when you last opened it.">
+                        <CheckBox x:Name="RecommendedPreviewCheck" Style="{StaticResource ToggleSwitchStyle}"/>
+                    </ctl:SettingsCard>
+
+                    <ctl:SettingsCard Glyph="&#xE8A9;"
+                                      Header="Pinned pages"
+                                      Description="Turn through pinned apps a page at a time with the mouse wheel, with dots to show where you are, instead of scrolling.">
+                        <CheckBox x:Name="PinnedPagesCheck" Style="{StaticResource ToggleSwitchStyle}"/>
+                    </ctl:SettingsCard>
+
+                    <ctl:SettingsCard Glyph="&#xE740;"
+                                      Header="Menu height"
+                                      Description="Drag the menu's top edge to make it taller or shorter. Reset goes back to fitting it to your pins.">
+                        <Button x:Name="ResetHeightButton"
+                                Style="{StaticResource ActionButtonStyle}"
+                                Content="Reset"
+                                Click="ResetHeight_Click"/>
+                    </ctl:SettingsCard>
+
+                    <!-- ── Start button menu ───────────────────────────── -->
+                    <ContentControl Style="{StaticResource GroupHeaderStyle}" Content="Start button menu"/>
+
+                    <ctl:SettingsCard Glyph="&#xE700;"
+                                      Header="Right-click menu"
+                                      Description="What shows when you right-click the Start button. Untick what you don't use, and use the arrows to change the order.">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource ActionButtonStyle}"
+                                    Margin="0,0,8,0"
+                                    Content="Add divider"
+                                    Click="AddWinXDivider_Click"/>
+                            <Button Style="{StaticResource ActionButtonStyle}"
+                                    Content="Reset"
+                                    ToolTip="Put back what Windows shows"
+                                    Click="ResetWinX_Click"/>
+                        </StackPanel>
+                        <ctl:SettingsCard.Details>
+                            <!-- One row per entry, filled in from the catalog. -->
+                            <StackPanel x:Name="WinXPanel"/>
+                        </ctl:SettingsCard.Details>
+                    </ctl:SettingsCard>
+
                     <!-- ── Footer ──────────────────────────────────────── -->
                     <ContentControl Style="{StaticResource GroupHeaderStyle}" Content="Footer"/>
+
+                    <ctl:SettingsCard Glyph="&#xE77B;"
+                                      Header="Account"
+                                      Description="Your name and picture at the left of the footer, in the Standard layout. Off, the footer buttons spread across the whole footer.">
+                        <CheckBox x:Name="ShowAccountCheck" Style="{StaticResource ToggleSwitchStyle}"/>
+                    </ctl:SettingsCard>
 
                     <ctl:SettingsCard Glyph="&#xE80A;"
                                       Header="Windows Start menu button"

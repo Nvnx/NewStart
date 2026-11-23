@@ -15,3 +15,13 @@ x86/
 ## NuGet
 *.nupkg
 packages/
+
+## Claude Code local state
+.claude/settings.local.json
+.claude/worktrees/
+
+## Secrets
+.env
+.env.*
+*.pfx
+*.snk

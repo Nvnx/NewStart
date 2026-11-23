@@ -365,6 +365,11 @@ namespace NewStart.Hooks
             if (!capture) _dispatcher?.BeginInvoke(() => _capturedDown.Clear());
         }
 
+        // Hook thread only, reused for every captured stroke: nothing is allocated per keystroke
+        // inside a callback all system input waits on.
+        private readonly byte[]        _keyState = new byte[256];
+        private readonly StringBuilder _typed    = new(8);
+
         // Hook thread. True when the stroke was handed to KeyCaptured and must not go further.
         private bool TryCapture(uint vk, uint scan, bool shift, bool ctrl, bool alt)
         {
@@ -379,7 +384,8 @@ namespace NewStart.Hooks
                 return true;
             }
 
-            var state = new byte[256];
+            var state = _keyState;
+            Array.Clear(state);
             if (shift) state[VK_SHIFT] = 0x80;
             if (altGr) state[VK_CONTROL] = state[VK_MENU] = 0x80;
             if ((GetKeyState(VK_CAPITAL) & 1) != 0) state[VK_CAPITAL] = 0x01;
@@ -388,7 +394,8 @@ namespace NewStart.Hooks
             uint thread = NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out _);
             IntPtr layout = GetKeyboardLayout(thread);
 
-            var buffer = new StringBuilder(8);
+            var buffer = _typed;
+            buffer.Clear();
             // Flag 4: leave the kernel's dead-key state alone, so no other app's next key changes.
             int count = ToUnicodeEx(vk, scan, state, buffer, buffer.Capacity, 4, layout);
             if (count <= 0) return false;

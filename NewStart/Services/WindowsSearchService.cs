@@ -1,4 +1,4 @@
-using System.Data.OleDb;
+﻿using System.Data.OleDb;
 using System.IO;
 using System.Text;
 using NewStart.Models;
@@ -14,8 +14,22 @@ namespace NewStart.Services
         private const string ConnectionString =
             "Provider=Search.CollatorDSO;Extended Properties=\"Application=Windows;\"";
 
-        /// <summary>Set once the provider proves unavailable, so we stop paying for failed connects.</summary>
-        private bool _unavailable;
+        /// <summary>
+        /// When the provider last failed. Searches skip it for <see cref="RetryAfter"/> rather than
+        /// for the rest of the session: one error — the indexer restarting, a query it did not
+        /// like — used to switch file search off until the app was restarted.
+        /// </summary>
+        private long _unavailableUntil;
+
+        private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(1);
+
+        private bool Unavailable => Environment.TickCount64 < Interlocked.Read(ref _unavailableUntil);
+
+        private void MarkUnavailable(Exception ex)
+        {
+            Interlocked.Exchange(ref _unavailableUntil, Environment.TickCount64 + (long)RetryAfter.TotalMilliseconds);
+            LogService.Debug($"Windows Search unavailable for {RetryAfter.TotalSeconds:0}s: {ex.Message}");
+        }
 
         /// <param name="folders">
         /// True for folders only, false for files only, null for both. Filtered in the query rather
@@ -23,7 +37,7 @@ namespace NewStart.Services
         /// </param>
         public Task<List<SearchResultItem>> SearchAsync(string query, int max, CancellationToken ct, bool? folders = null)
         {
-            if (_unavailable || string.IsNullOrWhiteSpace(query))
+            if (Unavailable || string.IsNullOrWhiteSpace(query))
                 return Task.FromResult(new List<SearchResultItem>());
 
             return Task.Run(() => RunQuery(query, max, folders, ct), ct);
@@ -70,9 +84,10 @@ namespace NewStart.Services
                     var path = reader[1] as string;
                     if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(path)) continue;
 
-                    var type     = reader[2] as string ?? string.Empty;
-                    bool isFolder = type.Equals("Directory", StringComparison.OrdinalIgnoreCase) ||
-                                    Directory.Exists(path);
+                    // The index already says which it is; asking the disk again for every row
+                    // cost a file system call per result, and a slow one on a share.
+                    var type      = reader[2] as string ?? string.Empty;
+                    bool isFolder = type.Equals("Directory", StringComparison.OrdinalIgnoreCase);
 
                     results.Add(new SearchResultItem
                     {
@@ -84,8 +99,8 @@ namespace NewStart.Services
                 }
             }
             catch (OperationCanceledException) { throw; }
-            catch (InvalidOperationException)  { _unavailable = true; }
-            catch (OleDbException)             { _unavailable = true; }
+            catch (InvalidOperationException ex) { MarkUnavailable(ex); }
+            catch (OleDbException ex)            { MarkUnavailable(ex); }
             catch { /* a malformed row should not take the whole search down */ }
 
             return results;

@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
@@ -13,9 +13,11 @@ namespace NewStart.Effects
     /// a frame reads as one continuous movement rather than a run of sharp copies, and the eye
     /// has nothing crisp to catch on while it is in flight.
     /// <para>
-    /// The streak is a pixel shader, compiled once at start-up from the source below with the
-    /// HLSL compiler every Windows 10 and 11 install carries. Should that not be available, a
-    /// plain blur of comparable strength stands in for it.
+    /// The streak is a pixel shader, compiled once from the source below with the HLSL compiler
+    /// every Windows 10 and 11 install carries. The compile runs on the thread pool — it used to
+    /// run inside the menu window's constructor, on the UI thread, at start-up — and until it is
+    /// done, or should the compiler not be available, a plain blur of comparable strength stands
+    /// in for it.
     /// </para>
     /// </summary>
     internal sealed class MotionBlur
@@ -23,17 +25,23 @@ namespace NewStart.Effects
         /// <summary>Longest streak, in device pixels, however fast the element moves.</summary>
         private const double MaxStreakPx = 72;
 
-        private readonly UIElement     _target;
-        private readonly StreakEffect? _streak;
-        private readonly BlurEffect?   _fallback;
-        private bool                   _applied;
+        private readonly UIElement _target;
+        private StreakEffect?      _streak;
+        private BlurEffect?        _fallback;
+        private bool               _applied;
 
-        public MotionBlur(UIElement target)
+        public MotionBlur(UIElement target) => _target = target;
+
+        /// <summary>The streak once its shader is ready; the plain blur until then, or for good without one.</summary>
+        private Effect EffectNow()
         {
-            _target = target;
+            if (_streak is null && StreakEffect.TryGetShader() is not null) _streak = new StreakEffect();
 
-            if (StreakEffect.Shader is not null) _streak = new StreakEffect();
-            else _fallback = new BlurEffect { KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
+            return _streak ?? (Effect)(_fallback ??= new BlurEffect
+            {
+                KernelType    = KernelType.Gaussian,
+                RenderingBias = RenderingBias.Performance,
+            });
         }
 
         /// <summary>
@@ -56,16 +64,12 @@ namespace NewStart.Effects
                 length = MaxStreakPx;
             }
 
-            if (_streak is not null)
-            {
-                _streak.Streak = new Point(dxPx, dyPx);
-                if (!_applied) _target.Effect = _streak;
-            }
-            else if (_fallback is not null)
-            {
-                _fallback.Radius = length / 2;
-                if (!_applied) _target.Effect = _fallback;
-            }
+            var effect = EffectNow();
+
+            if (effect is StreakEffect streak) streak.Streak = new Point(dxPx, dyPx);
+            else if (effect is BlurEffect blur) blur.Radius  = length / 2;
+
+            if (!_applied || !ReferenceEquals(_target.Effect, effect)) _target.Effect = effect;
 
             _applied = true;
         }
@@ -79,8 +83,20 @@ namespace NewStart.Effects
             _target.Effect = null;
         }
 
-        /// <summary>Compiles the shader ahead of the first animation, which would otherwise pay for it.</summary>
-        public static void Prepare() => _ = StreakEffect.Shader;
+        /// <summary>
+        /// Starts the shader compiling in the background, ahead of the first animation, and loads it
+        /// on the UI thread at idle priority once compiled. Loading it lazily left that work, and its
+        /// log line, inside the first frame of the first opening. UI thread.
+        /// </summary>
+        public static void Prepare()
+        {
+            if (StreakEffect.TryGetShader() is not null) return;
+
+            var ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            StreakEffect.WhenCompiled(() =>
+                ui.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                               () => StreakEffect.TryGetShader()));
+        }
 
         private sealed class StreakEffect : ShaderEffect
         {
@@ -91,13 +107,46 @@ namespace NewStart.Effects
                 DependencyProperty.Register("Streak", typeof(Point), typeof(StreakEffect),
                     new UIPropertyMetadata(new Point(), PixelShaderConstantCallback(0)));
 
-            private static readonly Lazy<PixelShader?> _shader = new(Compile);
+            private static Task<(byte[]? Bytes, string Target)>? _compiling;
+            private static PixelShader? _shader;
+            private static bool         _settled;
 
-            public static PixelShader? Shader => _shader.Value;
+            /// <summary>
+            /// The shader if it is ready, or null — still compiling, or not to be had at all. Starts
+            /// the compile on first call. UI thread: the shader object is made and frozen here.
+            /// </summary>
+            public static PixelShader? TryGetShader()
+            {
+                if (_settled) return _shader;
+
+                if (_compiling is null)
+                {
+                    // Asked here, on the UI thread, where the render tier can be read.
+                    // Shader model 3 has room for enough taps that a long streak stays smooth; 2 is
+                    // what software rendering runs, and caps out at sixteen.
+                    bool sm3 = RenderCapability.IsPixelShaderVersionSupported(3, 0);
+                    string target = sm3 ? "ps_3_0" : "ps_2_0";
+                    string code   = Source.Replace("TAPS", sm3 ? "40" : "16");
+
+                    _compiling = Task.Run(() => (Compile(code, target), target));
+                    return null;
+                }
+
+                if (!_compiling.IsCompleted) return null;
+
+                _settled = true;
+                _shader  = _compiling.IsCompletedSuccessfully ? Load(_compiling.Result.Bytes, _compiling.Result.Target) : null;
+                _compiling = null;
+                return _shader;
+            }
+
+            /// <summary>Runs <paramref name="then"/> on the thread pool once a compile in progress ends.</summary>
+            public static void WhenCompiled(Action then) =>
+                _compiling?.ContinueWith(_ => then(), TaskScheduler.Default);
 
             public StreakEffect()
             {
-                PixelShader                = Shader;
+                PixelShader                = _shader;
                 DdxUvDdyUvRegisterIndex    = 1;
                 UpdateShaderValue(InputProperty);
                 UpdateShaderValue(StreakProperty);
@@ -140,23 +189,30 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     return sum / norm;
 }";
 
-            private static PixelShader? Compile()
+            // Thread pool.
+            private static byte[]? Compile(string code, string target)
             {
                 try
                 {
-                    // Shader model 3 has room for enough taps that a long streak stays smooth; 2 is
-                    // what software rendering runs, and caps out at sixteen.
-                    bool sm3 = RenderCapability.IsPixelShaderVersionSupported(3, 0);
-                    string target = sm3 ? "ps_3_0" : "ps_2_0";
-                    string code   = Source.Replace("TAPS", sm3 ? "40" : "16");
-
                     byte[]? bytes = D3DCompiler.Compile(code, "main", target, out string? errors);
                     if (bytes is null)
-                    {
                         LogService.Warn($"Motion blur shader did not compile ({errors?.Trim()}); using a plain blur.");
-                        return null;
-                    }
+                    return bytes;
+                }
+                catch (Exception ex)
+                {
+                    LogService.Warn($"Motion blur shader unavailable ({ex.Message}); using a plain blur.");
+                    return null;
+                }
+            }
 
+            // UI thread.
+            private static PixelShader? Load(byte[]? bytes, string target)
+            {
+                if (bytes is null) return null;
+
+                try
+                {
                     var shader = new PixelShader();
                     shader.SetStreamSource(new MemoryStream(bytes));
                     if (shader.CanFreeze) shader.Freeze();

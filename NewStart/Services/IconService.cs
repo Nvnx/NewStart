@@ -50,7 +50,16 @@ namespace NewStart.Services
         {
             if (string.IsNullOrEmpty(key)) return;
 
-            var task = Pending.GetOrAdd(CacheKey(key, shareByExtension), _ => ShellWorker.Run(() => Load(key)));
+            var cacheKey = CacheKey(key, shareByExtension);
+            bool added   = false;
+
+            var task = Pending.GetOrAdd(cacheKey, _ =>
+            {
+                added = true;
+                return ShellWorker.Run(() => Load(key));
+            });
+
+            if (added) Remember(cacheKey);
 
             if (task.IsCompletedSuccessfully)
             {
@@ -69,19 +78,34 @@ namespace NewStart.Services
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
-        /// <summary>Warms the cache for a batch of keys without blocking the caller.</summary>
-        public static void Prefetch(IEnumerable<string> keys)
+        /// <summary>
+        /// The most icons kept at once (about 9 KB each). Every file a search or Recommended shows
+        /// with an icon of its own — an .exe, a shortcut — gets an entry, so without a bound the
+        /// cache grew for as long as the app ran. The oldest go first; tiles already showing an
+        /// evicted icon keep it, and anything asked for again is simply extracted again.
+        /// </summary>
+        private const int MaxCached = 1500;
+
+        private static readonly ConcurrentQueue<string> Order = new();
+
+        private static void Remember(string cacheKey)
         {
-            foreach (var key in keys)
-                if (!string.IsNullOrEmpty(key))
-                    Pending.GetOrAdd(key, k => ShellWorker.Run(() => Load(k)));
+            Order.Enqueue(cacheKey);
+
+            while (Pending.Count > MaxCached && Order.TryDequeue(out var oldest))
+                Pending.TryRemove(oldest, out _);
         }
 
-        public static void Clear() => Pending.Clear();
+        public static void Clear()
+        {
+            Pending.Clear();
+            Order.Clear();
+        }
 
         private static string CacheKey(string key, bool shareByExtension)
         {
-            if (!shareByExtension || !Path.IsPathRooted(key)) return key;
+            // A network file is never loaded (see Load), so it must not stand in for its whole type.
+            if (!shareByExtension || !Path.IsPathRooted(key) || IsNetworkPath(key)) return key;
 
             var extension = Path.GetExtension(key);
             return string.IsNullOrEmpty(extension) || PerFileExtensions.Contains(extension)
@@ -109,8 +133,13 @@ namespace NewStart.Services
         // Runs on the shell worker.
         private static BitmapSource? Load(string key)
         {
+            // A path on a share is left alone entirely. Asking the shell for its icon reaches out to
+            // the server — stalling this thread, and every icon behind it, while an offline share
+            // times out, and authenticating to whatever server a Recent item or jump list names.
+            if (Path.IsPathRooted(key) && IsNetworkPath(key)) return null;
+
             // A rooted local path that still exists is cheapest to resolve directly.
-            if (Path.IsPathRooted(key) && !IsNetworkPath(key) && (File.Exists(key) || Directory.Exists(key)))
+            if (Path.IsPathRooted(key) && (File.Exists(key) || Directory.Exists(key)))
             {
                 var direct = Shell.GetIcon(key, IconSize);
                 if (direct is not null) return direct;

@@ -134,6 +134,14 @@ namespace NewStart.Interop
         public const int WS_EX_APPWINDOW  = 0x00040000;
         public const int WS_EX_NOACTIVATE = 0x08000000;
         public const int WS_EX_TOPMOST    = 0x00000008;
+        public const int WS_EX_LAYERED    = 0x00080000;
+
+        public const uint LWA_ALPHA = 0x00000002;
+
+        /// <summary>Whole-window opacity, composited by DWM, so fading a full-screen window costs nothing.</summary>
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
 
         public static readonly IntPtr HWND_TOPMOST = new(-1);
 
@@ -642,15 +650,40 @@ namespace NewStart.Interop
 
             GetWindowThreadProcessId(hwnd, out uint pid);
 
-            string process = "?";
+            return $"{ProcessNameOf(pid)} (class {GetWindowClass(hwnd)})";
+        }
+
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(IntPtr process, uint flags,
+            System.Text.StringBuilder name, ref int size);
+
+        /// <summary>
+        /// A process's name, from its image path. Process.GetProcessById(..).ProcessName gets there
+        /// by listing every process on the machine, which took long enough on the UI thread to
+        /// cost the opening menu frames; this asks the one process directly.
+        /// </summary>
+        private static string ProcessNameOf(uint pid)
+        {
+            IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (process == IntPtr.Zero) return "?";
+
             try
             {
-                using var owner = System.Diagnostics.Process.GetProcessById((int)pid);
-                process = owner.ProcessName;
+                var name = new System.Text.StringBuilder(260);
+                int size = name.Capacity;
+                return QueryFullProcessImageName(process, 0, name, ref size)
+                    ? System.IO.Path.GetFileNameWithoutExtension(name.ToString(0, size))
+                    : "?";
             }
-            catch { /* it may already be gone */ }
-
-            return $"{process} (class {GetWindowClass(hwnd)})";
+            finally
+            {
+                CloseHandle(process);
+            }
         }
 
         public static string GetWindowClass(IntPtr hwnd)

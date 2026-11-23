@@ -1,5 +1,7 @@
-﻿using System.IO;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -76,43 +78,48 @@ namespace NewStart.Services
                 Settings = new AppSettings();
             }
 
-            Normalize();
+            Normalize(Settings);
         }
 
-        private void Normalize()
+        private static void Normalize(AppSettings s)
         {
-            Settings.PinnedColumns    = Math.Clamp(Settings.PinnedColumns, 4, 8);
-            Settings.RecommendedCount = Math.Clamp(Settings.RecommendedCount, 0, 12);
-            Settings.SearchEngineUrl ??= string.Empty;
-            Settings.LaunchCounts   ??= new Dictionary<string, int>();
-            Settings.PinnedApps     ??= new List<PinnedApp>();
-            Settings.PinnedGroups   ??= new List<PinnedGroup>();
+            s.PinnedColumns    = Math.Clamp(s.PinnedColumns, 4, 8);
+            s.RecommendedCount = Math.Clamp(s.RecommendedCount, 0, 12);
+            s.MenuHeight       = double.IsFinite(s.MenuHeight) ? Math.Clamp(s.MenuHeight, 0, 4000) : 0;
+            s.SearchEngineUrl ??= string.Empty;
+            s.LaunchCounts   ??= new Dictionary<string, int>();
+            s.PinnedApps     ??= new List<PinnedApp>();
+            s.PinnedGroups   ??= new List<PinnedGroup>();
 
-            Settings.FooterButtons       ??= FooterPlace.Defaults.ToList();
-            Settings.CustomFooterButtons ??= new List<CustomFooterButton>();
-            Settings.CustomFooterButtons.RemoveAll(c => c is null || string.IsNullOrWhiteSpace(c.Target));
-            foreach (var custom in Settings.CustomFooterButtons)
+            s.WinXItems ??= WinXEntry.Defaults.ToList();
+            var seenWinX = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            s.WinXItems.RemoveAll(k => k != WinXEntry.Divider && (WinXEntry.Find(k) is null || !seenWinX.Add(k)));
+
+            s.FooterButtons       ??= FooterPlace.Defaults.ToList();
+            s.CustomFooterButtons ??= new List<CustomFooterButton>();
+            s.CustomFooterButtons.RemoveAll(c => c is null || string.IsNullOrWhiteSpace(c.Target));
+            foreach (var custom in s.CustomFooterButtons)
                 if (string.IsNullOrWhiteSpace(custom.Id)) custom.Id = Guid.NewGuid().ToString("N")[..8];
 
             // The one custom button earlier builds had becomes the first of the list.
-            if (!string.IsNullOrWhiteSpace(Settings.CustomFooterTarget))
+            if (!string.IsNullOrWhiteSpace(s.CustomFooterTarget))
             {
                 var carried = new CustomFooterButton
                 {
-                    Label  = Settings.CustomFooterLabel?.Trim() ?? string.Empty,
-                    Target = Settings.CustomFooterTarget.Trim(),
+                    Label  = s.CustomFooterLabel?.Trim() ?? string.Empty,
+                    Target = s.CustomFooterTarget.Trim(),
                 };
-                Settings.CustomFooterButtons.Insert(0, carried);
-                if (Settings.ShowCustomFooterButton == true) Settings.FooterButtons.Add(carried.Key);
+                s.CustomFooterButtons.Insert(0, carried);
+                if (s.ShowCustomFooterButton == true) s.FooterButtons.Add(carried.Key);
             }
-            Settings.ShowCustomFooterButton = null;
-            Settings.CustomFooterTarget     = null;
-            Settings.CustomFooterLabel      = null;
+            s.ShowCustomFooterButton = null;
+            s.CustomFooterTarget     = null;
+            s.CustomFooterLabel      = null;
 
             // Unknown keys are dropped, not kept: a name a later version added means nothing here,
             // and a custom button that has been deleted leaves nothing to show.
-            var customs = new HashSet<string>(Settings.CustomFooterButtons.Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
-            Settings.FooterButtons = Settings.FooterButtons
+            var customs = new HashSet<string>(s.CustomFooterButtons.Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
+            s.FooterButtons = s.FooterButtons
                 .Where(key => FooterPlace.Find(key) is not null || customs.Contains(key))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -221,8 +228,34 @@ namespace NewStart.Services
         /// </summary>
         public bool Import(string path, out string error)
         {
-            error = string.Empty;
-            AppSettings? imported;
+            if (!TryLoadBackup(path, out var imported, out error)) return false;
+
+            Import(imported, path);
+            return true;
+        }
+
+        /// <summary>
+        /// Reads a backup without applying it, so what it would add can be shown first.
+        /// False, with the reason, when the file is not one.
+        /// </summary>
+        public static bool TryLoadBackup(string path, [NotNullWhen(true)] out AppSettings? backup, out string error) =>
+            TryRead(path, out backup, out error);
+
+        /// <summary>Applies a backup read by <see cref="TryLoadBackup"/>.</summary>
+        public void Import(AppSettings imported, string source)
+        {
+            imported.StartWithWindows = Settings.StartWithWindows;
+            imported.ActiveProfile    = null;
+            Replace(imported);
+
+            LogService.Info($"Settings restored from {source}.");
+        }
+
+        /// <summary>Reads a backup or profile file. False, with the reason, when it is not one.</summary>
+        private static bool TryRead(string path, [NotNullWhen(true)] out AppSettings? imported, out string error)
+        {
+            error    = string.Empty;
+            imported = null;
 
             try
             {
@@ -260,14 +293,196 @@ namespace NewStart.Services
                 return false;
             }
 
-            imported.StartWithWindows = Settings.StartWithWindows;
+            Normalize(imported);
+            return true;
+        }
 
-            Settings = imported;
-            Normalize();
+        /// <summary>Swaps in a whole new settings object, saves it, and says so.</summary>
+        private void Replace(AppSettings settings)
+        {
+            lock (_gate) CancelDeferred();
+
+            Settings = settings;
+            Save();
+            Replaced?.Invoke(this, EventArgs.Empty);
+        }
+
+        // ── Profiles ─────────────────────────────────────────────────────────
+
+        /// <summary>%APPDATA%\NewStart\profiles — one file per profile, in the backup format.</summary>
+        public static readonly string ProfilesDirectory = Path.Combine(DataDirectory, "profiles");
+
+        /// <summary>
+        /// What belongs to this machine and its history rather than to a look: switching profile
+        /// keeps these as they are, and a profile file leaves them out.
+        /// </summary>
+        private static readonly string[] MachineKeys =
+        {
+            nameof(AppSettings.StartWithWindows),
+            nameof(AppSettings.VerboseLogging),
+            nameof(AppSettings.LaunchCounts),
+            nameof(AppSettings.ActiveProfile),
+        };
+
+        /// <summary>Raised after the settings have been swapped wholesale — a restore or a profile switch.</summary>
+        public event EventHandler? Replaced;
+
+        /// <summary>The saved profiles' names, A to Z.</summary>
+        public IReadOnlyList<string> ListProfiles()
+        {
+            try
+            {
+                if (!Directory.Exists(ProfilesDirectory)) return Array.Empty<string>();
+
+                return Directory.GetFiles(ProfilesDirectory, "*.json")
+                                .Select(Path.GetFileNameWithoutExtension)
+                                .OfType<string>()
+                                .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase)
+                                .ToList();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogService.Warn($"Could not list profiles: {ex.Message}");
+                return Array.Empty<string>();
+            }
+        }
+
+        /// <summary>The name as it will be saved, or null with the reason when it cannot be a file name.</summary>
+        public static string? CleanProfileName(string name, out string error)
+        {
+            error = string.Empty;
+            name  = name.Trim();
+
+            if (name.Length == 0)                               error = "Give the profile a name first.";
+            else if (name.Length > 60)                          error = "That name is too long.";
+            else if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.'))
+                                                                error = "A name cannot use \\ / : * ? \" < > | or end with a dot.";
+
+            return error.Length == 0 ? name : null;
+        }
+
+        private static string ProfilePath(string name) => Path.Combine(ProfilesDirectory, name + ".json");
+
+        /// <summary>
+        /// A profile name that is safe to turn into a path: one file directly in the profiles
+        /// folder, never a route out of it. The names offered come from listing that folder, but
+        /// nothing about the methods taking them says so.
+        /// </summary>
+        private static bool IsSafeProfileName(string name) =>
+            !string.IsNullOrWhiteSpace(name) &&
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
+            name.Trim('.').Length > 0;
+
+        /// <summary>Saves the settings and pins as they stand under <paramref name="name"/>, replacing any profile of that name.</summary>
+        public bool SaveProfile(string name, out string error)
+        {
+            if (CleanProfileName(name, out error) is not { } clean) return false;
+
+            // Keep the spelling of an existing profile when only the case differs.
+            clean = ListProfiles().FirstOrDefault(n => string.Equals(n, clean, StringComparison.OrdinalIgnoreCase)) ?? clean;
+
+            try
+            {
+                Directory.CreateDirectory(ProfilesDirectory);
+                File.WriteAllText(ProfilePath(clean), Canonical(Settings, indented: true));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                error = $"Could not save the profile: {ex.Message}";
+                return false;
+            }
+
+            Settings.ActiveProfile = clean;
             Save();
 
-            LogService.Info($"Settings restored from {path}.");
+            LogService.Info($"Saved profile {clean}.");
             return true;
+        }
+
+        /// <summary>Replaces the settings and pins with the profile's, keeping what belongs to this machine.</summary>
+        public bool SwitchToProfile(string name, out string error)
+        {
+            if (!IsSafeProfileName(name))
+            {
+                error = $"There is no profile called {name}.";
+                return false;
+            }
+
+            var path = ProfilePath(name);
+            if (!File.Exists(path))
+            {
+                error = $"There is no profile called {name} any more.";
+                return false;
+            }
+
+            if (!TryRead(path, out var profile, out error))
+            {
+                error = $"The profile {name} could not be read. {error}";
+                return false;
+            }
+
+            profile.StartWithWindows = Settings.StartWithWindows;
+            profile.VerboseLogging   = Settings.VerboseLogging;
+            profile.LaunchCounts     = Settings.LaunchCounts;
+            profile.ActiveProfile    = name;
+            Replace(profile);
+
+            LogService.Info($"Switched to profile {name}.");
+            return true;
+        }
+
+        public bool DeleteProfile(string name, out string error)
+        {
+            error = string.Empty;
+
+            if (!IsSafeProfileName(name))
+            {
+                error = $"There is no profile called {name}.";
+                return false;
+            }
+
+            try
+            {
+                File.Delete(ProfilePath(name));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                error = $"Could not delete the profile: {ex.Message}";
+                return false;
+            }
+
+            if (string.Equals(Settings.ActiveProfile, name, StringComparison.OrdinalIgnoreCase))
+            {
+                Settings.ActiveProfile = null;
+                Save();
+            }
+
+            return true;
+        }
+
+        /// <summary>Whether the settings and pins are still exactly what the profile holds.</summary>
+        public bool MatchesProfile(string name)
+        {
+            if (!IsSafeProfileName(name) || !TryRead(ProfilePath(name), out var profile, out _)) return false;
+
+            try
+            {
+                return Canonical(profile, indented: false) == Canonical(Settings, indented: false);
+            }
+            catch (Exception ex)
+            {
+                LogService.Error("Comparing with a profile", ex);
+                return false;
+            }
+        }
+
+        /// <summary>The settings as a profile file holds them: everything but <see cref="MachineKeys"/>.</summary>
+        private static string Canonical(AppSettings settings, bool indented)
+        {
+            var node = JsonSerializer.SerializeToNode(settings, WriteOptions)!.AsObject();
+            foreach (var key in MachineKeys) node.Remove(key);
+
+            return node.ToJsonString(new JsonSerializerOptions { WriteIndented = indented });
         }
 
         public void ApplyStartWithWindows(bool enable)

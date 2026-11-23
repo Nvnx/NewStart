@@ -86,7 +86,7 @@ namespace NewStart.Services
 
             try
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{target}\"")
+                Process.Start(new ProcessStartInfo(SystemPaths.Resolve("explorer.exe"), $"/select,\"{target}\"")
                 {
                     UseShellExecute = true
                 });
@@ -100,7 +100,7 @@ namespace NewStart.Services
         {
             try
             {
-                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(SystemPaths.Resolve(target)) { UseShellExecute = true });
                 return true;
             }
             catch when (silent)
@@ -113,7 +113,7 @@ namespace NewStart.Services
         {
             try
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", target) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(SystemPaths.Resolve("explorer.exe"), target) { UseShellExecute = true });
                 return true;
             }
             catch { return false; }

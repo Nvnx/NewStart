@@ -15,6 +15,7 @@ namespace NewStart
         private WinForms.NotifyIcon?  _trayIcon;
         private KeyboardHook?         _keyboardHook;
         private StartButtonWatcher?   _startButtonWatcher;
+        private StartButtonRightClick? _startRightClick;
         private HotKeyService?        _hotKey;
         private StartMenuWindow?      _startMenu;
         private SettingsWindow?       _settingsWindow;
@@ -68,6 +69,10 @@ namespace NewStart
         {
             base.OnStartup(e);
 
+            // Whatever folder this was started from is no place for the shell to look for the
+            // programs the menu starts by name. Nothing here uses relative paths.
+            try { Environment.CurrentDirectory = Environment.SystemDirectory; } catch { }
+
             _hooksDisabled  = e.Args.Any(a => a.Equals("--no-hook",  StringComparison.OrdinalIgnoreCase));
             bool openNow    = e.Args.Any(a => a.Equals("--show",     StringComparison.OrdinalIgnoreCase));
             bool openPrefs  = e.Args.Any(a => a.Equals("--settings", StringComparison.OrdinalIgnoreCase));
@@ -114,8 +119,13 @@ namespace NewStart
             // Failures off the UI thread would otherwise vanish without trace: an icon extraction
             // on the shell worker, a search continuation, a file watcher callback.
             AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            {
                 LogService.Error("Unhandled exception",
                                  args.ExceptionObject as Exception ?? new Exception(args.ExceptionObject?.ToString()));
+
+                // The process may be about to end; the writer thread will not get another turn.
+                if (args.IsTerminating) LogService.Flush();
+            };
 
             TaskScheduler.UnobservedTaskException += (_, args) =>
             {
@@ -173,6 +183,7 @@ namespace NewStart
             if (!_started)
             {
                 ReleaseSingleInstance();
+                LogService.Flush();
                 base.OnExit(e);
                 return;
             }
@@ -193,6 +204,7 @@ namespace NewStart
             SettingsService.Dispose();
 
             ReleaseSingleInstance();
+            LogService.Flush();
 
             base.OnExit(e);
         }
@@ -465,12 +477,35 @@ namespace NewStart
                 LogService.Error("Start button watcher install", ex);
                 _startButtonWatcher = null; // clicking Start falls back to the shell's own menu
             }
+
+            try
+            {
+                _startRightClick = new StartButtonRightClick();
+                _startRightClick.RightClicked += (_, _) =>
+                    Dispatcher.InvokeAsync(() => CreateMenuWindow().ShowWinXMenu(fromTaskbar: true));
+                _startRightClick.DragHovered += (_, _) => Dispatcher.InvokeAsync(() =>
+                {
+                    if (InHandover("drag onto start")) return;
+                    LogService.Info("Something dragged onto the Start button; opening the menu to take it.");
+                    CreateMenuWindow().Open();
+                });
+                _startRightClick.Install();
+                LogService.Info("Start button right-click hook installed.");
+            }
+            catch (Exception ex)
+            {
+                LogService.Error("Start button right-click hook install", ex);
+                _startRightClick?.Dispose();
+                _startRightClick = null; // right-clicking Start falls back to the shell's Win+X menu
+            }
         }
 
         private void RemoveStartButtonWatcher()
         {
             _startButtonWatcher?.Dispose();
             _startButtonWatcher = null;
+            _startRightClick?.Dispose();
+            _startRightClick = null;
         }
 
         private void OnHotkeyPressed(object? sender, EventArgs e)
@@ -602,6 +637,45 @@ namespace NewStart
 
         // ── Tray icon ────────────────────────────────────────────────────────
 
+        /// <summary>The saved profiles, read afresh each time the submenu opens, the active one ticked.</summary>
+        private WinForms.ToolStripMenuItem BuildProfilesMenu()
+        {
+            var profiles = new WinForms.ToolStripMenuItem("Profiles");
+            profiles.DropDownItems.Add(new WinForms.ToolStripMenuItem("No profiles saved") { Enabled = false });
+
+            profiles.DropDownOpening += (_, _) =>
+            {
+                profiles.DropDownItems.Clear();
+
+                var names = SettingsService.ListProfiles();
+                if (names.Count == 0)
+                    profiles.DropDownItems.Add(new WinForms.ToolStripMenuItem("No profiles saved") { Enabled = false });
+
+                foreach (var name in names)
+                {
+                    var item = new WinForms.ToolStripMenuItem(name)
+                    {
+                        Checked = string.Equals(name, SettingsService.Settings.ActiveProfile, StringComparison.OrdinalIgnoreCase),
+                    };
+                    item.Click += (_, _) =>
+                    {
+                        if (item.Checked && SettingsService.MatchesProfile(name)) return;
+
+                        // Switching replaces the pins too, so say so when what is here now is not kept anywhere.
+                        if (!names.Any(SettingsService.MatchesProfile) &&
+                            MessageBox.Show($"Your current settings and pins are not saved in a profile. Switch to {name} anyway?",
+                                            "NewStart", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                            return;
+
+                        if (!SettingsService.SwitchToProfile(name, out string error)) ShowWarning(error);
+                    };
+                    profiles.DropDownItems.Add(item);
+                }
+            };
+
+            return profiles;
+        }
+
         private void BuildTrayIcon()
         {
             var menu = new WinForms.ContextMenuStrip();
@@ -609,6 +683,7 @@ namespace NewStart
             menu.Items.Add("Windows Start menu", null, (_, _) => ShowWindowsStart());
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("Settings",        null, (_, _) => OpenSettings());
+            menu.Items.Add(BuildProfilesMenu());
             menu.Items.Add("Refresh app list", null, (_, _) => AppIndex.RefreshAsync());
             menu.Items.Add("Open log",         null, (_, _) => OpenLog());
             menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -658,7 +733,7 @@ namespace NewStart
 
         // ── Actions ──────────────────────────────────────────────────────────
 
-        private void OpenSettings()
+        public void OpenSettings()
         {
             if (_settingsWindow is null || !_settingsWindow.IsLoaded)
                 _settingsWindow = new SettingsWindow();

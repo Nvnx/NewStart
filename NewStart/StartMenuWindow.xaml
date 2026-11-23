@@ -4,6 +4,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:sys="clr-namespace:System;assembly=mscorlib"
         mc:Ignorable="d"
         Title="Start"
         WindowStyle="SingleBorderWindow"
@@ -19,7 +20,17 @@
         FontFamily="{StaticResource UiFont}"
         TextOptions.TextFormattingMode="Ideal"
         Width="488" Height="560"
+        AllowDrop="True"
+        DragOver="Window_DragOver"
+        Drop="Window_Drop"
         d:Background="#1C1C1C">
+
+    <Window.Resources>
+        <!-- Set from code: one column of Recommended beside Pinned, two under it. -->
+        <sys:Int32 x:Key="RecommendedColumns">2</sys:Int32>
+        <!-- Set from code: whether pointing at a Recommended item shows its preview. -->
+        <sys:Boolean x:Key="RecommendedPreview">True</sys:Boolean>
+    </Window.Resources>
 
     <!--
         A real (if invisible) window frame extended edge to edge is what lets DWM composite an
@@ -52,6 +63,24 @@
                 <RowDefinition Height="*"/>     <!-- content -->
                 <RowDefinition Height="Auto"/>  <!-- footer -->
             </Grid.RowDefinitions>
+
+            <!--
+                The edge away from the taskbar: drag to make the menu taller or shorter, double-click
+                to go back to fitting it to the pins. Last in the grid, so it sits over everything.
+            -->
+            <Border x:Name="ResizeGrip"
+                    Grid.Row="0" Grid.RowSpan="4"
+                    Panel.ZIndex="10"
+                    Height="6"
+                    VerticalAlignment="Top"
+                    Background="Transparent"
+                    Cursor="SizeNS"
+                    ToolTip="Drag to resize. Double-click to fit to the pins."
+                    ToolTipService.InitialShowDelay="900"
+                    MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown"
+                    MouseMove="ResizeGrip_MouseMove"
+                    MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp"
+                    LostMouseCapture="ResizeGrip_LostMouseCapture"/>
 
             <!--
                 ══ Expand handle (Compact) ═══════════════════════════════════
@@ -118,7 +147,12 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>  <!-- Recommended, while Pinned turns in pages -->
                     </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>  <!-- Recommended, in a column of its own -->
+                    </Grid.ColumnDefinitions>
 
                     <!-- Not shown in Compact, where Add moves to a right-click on the grid. -->
                     <Grid x:Name="PinnedHeader" Grid.Row="0" Margin="26,4,22,2">
@@ -155,8 +189,14 @@
                                   HorizontalScrollBarVisibility="Disabled"
                                   PanningMode="VerticalOnly"
                                   Background="Transparent"
-                                  MouseRightButtonUp="PinnedArea_RightClick">
-                        <StackPanel>
+                                  MouseRightButtonUp="PinnedArea_RightClick"
+                                  PreviewMouseWheel="PinnedScroll_PreviewMouseWheel"
+                                  ScrollChanged="PinnedScroll_ScrollChanged">
+                        <!--
+                            Recommended lives in here while it scrolls with the pins; ApplyRecommendedPlacement
+                            moves it below them, or into its column, as the settings say.
+                        -->
+                        <StackPanel x:Name="PinnedContent">
                             <StackPanel x:Name="GroupsPanel"/>
 
                             <!-- Recommended -->
@@ -165,33 +205,60 @@
                                     <TextBlock x:Name="RecommendedHeader"
                                                Text="Recommended"
                                                Style="{StaticResource SectionHeaderStyle}"/>
-                                    <Button Style="{StaticResource PillButtonStyle}"
-                                            HorizontalAlignment="Right"
-                                            AutomationProperties.Name="More recent items"
-                                            ToolTip="All recent files"
-                                            Click="MoreRecent_Click">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="More" FontSize="12" VerticalAlignment="Center"/>
-                                            <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE76C;"
-                                                       FontSize="10" Margin="6,1,0,0"/>
-                                        </StackPanel>
-                                    </Button>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button x:Name="MoreRecentButton"
+                                                Style="{StaticResource PillButtonStyle}"
+                                                AutomationProperties.Name="Show more recommended items"
+                                                Click="MoreRecent_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock x:Name="MoreRecentText" Text="More" FontSize="12"
+                                                           VerticalAlignment="Center"/>
+                                                <!-- Points right while folded, turns to point down once open. -->
+                                                <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE76C;"
+                                                           FontSize="10" Margin="6,1,0,0"
+                                                           RenderTransformOrigin="0.5,0.5">
+                                                    <TextBlock.RenderTransform>
+                                                        <RotateTransform x:Name="MoreRecentChevron"/>
+                                                    </TextBlock.RenderTransform>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
                                 </Grid>
-                                <ItemsControl x:Name="RecommendedList">
+                                <!--
+                                    Inset to line up with the header, and a little more on the left
+                                    than the right so the two columns sit centred between the
+                                    scroll area's uneven edges (14px left, 10px right).
+                                -->
+                                <ItemsControl x:Name="RecommendedList" Margin="2,0,6,0">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <UniformGrid Columns="2"/>
+                                            <UniformGrid Columns="{DynamicResource RecommendedColumns}"/>
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Button Style="{StaticResource FlatButtonStyle}"
                                                     HorizontalContentAlignment="Stretch"
-                                                    Padding="8,5" Margin="2,1"
-                                                    ToolTip="{Binding TargetPath}"
+                                                    Padding="10,6" Margin="4,1"
                                                     Tag="{Binding}"
+                                                    ToolTipService.IsEnabled="{DynamicResource RecommendedPreview}"
+                                                    ToolTipService.InitialShowDelay="600"
                                                     Click="RecentFile_Click"
                                                     ContextMenuOpening="RecentFile_ContextMenuOpening">
+                                                <!-- The preview: what it is, where it lives, and when it was last opened. -->
+                                                <Button.ToolTip>
+                                                    <ToolTip>
+                                                        <StackPanel MaxWidth="380">
+                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap"/>
+                                                            <TextBlock Text="{Binding PreviewLocation}" Opacity="0.75"
+                                                                       TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                            <TextBlock Text="{Binding PreviewWhen}" Opacity="0.75"
+                                                                       Margin="0,2,0,0"/>
+                                                        </StackPanel>
+                                                    </ToolTip>
+                                                </Button.ToolTip>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
@@ -220,6 +287,34 @@
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
+
+                    <!-- One dot a page of pins, at the right edge; filled in by UpdatePinnedPager. -->
+                    <StackPanel x:Name="PinnedPager"
+                                Grid.Row="1"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="0,0,3,0"
+                                Visibility="Collapsed"/>
+
+                    <!-- Recommended, held still under pins that turn in pages. -->
+                    <StackPanel x:Name="RecommendedBelowHost" Grid.Row="2" Margin="14,0,10,0"/>
+
+                    <!-- Recommended in a column of its own, beside the pins. -->
+                    <Border x:Name="RecommendedSideColumn"
+                            Grid.Row="0" Grid.RowSpan="3" Grid.Column="1"
+                            Width="300"
+                            Margin="0,4,0,2"
+                            BorderBrush="{DynamicResource BorderBrushSoft}"
+                            BorderThickness="1,0,0,0"
+                            Visibility="Collapsed">
+                        <ScrollViewer x:Name="RecommendedSideScroll"
+                                      Margin="4,0,10,0"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      PanningMode="VerticalOnly">
+                            <StackPanel x:Name="RecommendedSideHost"/>
+                        </ScrollViewer>
+                    </Border>
 
                     <!--
                         Folder flyout. Declared here rather than built in code so the tiles inside
@@ -636,7 +731,8 @@
                         <Button x:Name="WindowsStartButton"
                                 Style="{StaticResource IconButtonStyle}"
                                 ToolTip="Open the built-in Windows Start menu"
-                                Click="WindowsStart_Click">
+                                Click="WindowsStart_Click"
+                                MouseRightButtonUp="WindowsStart_RightClick">
                             <!-- Outlined, to sit with the line icons beside it rather than outweigh them. -->
                             <UniformGrid Rows="2" Columns="2" Width="15" Height="15">
                                 <UniformGrid.Resources>

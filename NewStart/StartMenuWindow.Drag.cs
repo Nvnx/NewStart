@@ -366,6 +366,8 @@ namespace NewStart
 
             if (inScroll.X < 0 || inScroll.X > PinnedScroll.ActualWidth) return;
 
+            if (AutoTurnPage(inScroll.Y)) return;
+
             if (inScroll.Y < AutoScrollZone)
                 PinnedScroll.ScrollToVerticalOffset(PinnedScroll.VerticalOffset - 10);
             else if (inScroll.Y > PinnedScroll.ActualHeight - AutoScrollZone)

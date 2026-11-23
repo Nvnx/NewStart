@@ -5,7 +5,7 @@ using NewStart.Services;
 
 namespace NewStart.Models
 {
-    public enum SearchResultKind { App, Setting, File, Folder, Web }
+    public enum SearchResultKind { App, Setting, File, Folder, Web, Answer }
 
     /// <summary>A row in the search results list, from any of the merged providers.</summary>
     public sealed class SearchResultItem : INotifyPropertyChanged
@@ -29,6 +29,7 @@ namespace NewStart.Models
             SearchResultKind.Setting => "\uE713",
             SearchResultKind.Folder  => "\uE8B7",
             SearchResultKind.Web     => "\uE774",
+            SearchResultKind.Answer  => "\uE8EF",
             _                        => "\uE7C3",
         };
 
@@ -38,6 +39,7 @@ namespace NewStart.Models
             SearchResultKind.Setting => "System setting",
             SearchResultKind.Folder  => "Folder",
             SearchResultKind.Web     => "Search the web",
+            SearchResultKind.Answer  => "Press Enter to copy the answer",
             _                        => "File",
         };
 
@@ -79,7 +81,7 @@ namespace NewStart.Models
         }
 
         /// <summary>Apps, files, folders and Settings pages can be pinned; a web search cannot.</summary>
-        public bool CanPin => Kind != SearchResultKind.Web;
+        public bool CanPin => Kind is not (SearchResultKind.Web or SearchResultKind.Answer);
 
         public string PinGlyph => IsPinned ? "" : "";
         public string PinTip   => IsPinned ? "Unpin from Start (Ctrl+P)" : "Pin to Start (Ctrl+P)";

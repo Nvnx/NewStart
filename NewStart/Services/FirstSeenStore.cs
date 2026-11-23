@@ -43,9 +43,22 @@ namespace NewStart.Services
                 changed = true;
             }
 
+            var since = DateTime.UtcNow - Window;
+
+            // Forget apps that have gone, once they are too old to be shown anyway, so the file does
+            // not keep every app ever installed. Not sooner: an app missing from one refresh and
+            // back in the next must not come back as "recently added".
+            if (!baseline && apps.Count > 0)
+            {
+                var present = new HashSet<string>(apps.Select(a => a.Id), StringComparer.OrdinalIgnoreCase);
+                var gone    = _seen.Where(p => p.Value <= since && !present.Contains(p.Key)).Select(p => p.Key).ToList();
+
+                foreach (var id in gone) _seen.Remove(id);
+                changed |= gone.Count > 0;
+            }
+
             if (changed) Save();
 
-            var since = DateTime.UtcNow - Window;
             return apps.Where(a => _seen.TryGetValue(a.Id, out var at) && at > since)
                        .OrderByDescending(a => _seen[a.Id])
                        .Take(MaxShown)

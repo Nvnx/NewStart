@@ -53,14 +53,25 @@ namespace NewStart
             BuildSections();
             LayoutSections();
             LoadFromSettings();
+            RefreshProfiles();
             WireChanges();
 
             _app.ThemeService.Changed += OnThemeChanged;
             _settings.Changed         += OnThemeChanged;
+            _settings.Changed         += OnSettingsSaved;
+            _settings.Replaced        += OnSettingsReplaced;
+            Activated += (_, _) =>
+            {
+                RefreshProfiles();
+                // The height is dragged in the menu, which may have happened since this was shown.
+                ResetHeightButton.IsEnabled = _settings.Settings.MenuHeight > 0;
+            };
             Closed += (_, _) =>
             {
                 _app.ThemeService.Changed -= OnThemeChanged;
                 _settings.Changed         -= OnThemeChanged;
+                _settings.Changed         -= OnSettingsSaved;
+                _settings.Replaced        -= OnSettingsReplaced;
                 if (_typingPause.IsEnabled) Apply();
             };
 
@@ -277,7 +288,7 @@ namespace NewStart
             try
             {
                 var start = System.IO.File.Exists(LogService.Path)
-                    ? new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{LogService.Path}\"")
+                    ? new System.Diagnostics.ProcessStartInfo(NewStart.Interop.SystemPaths.Resolve("explorer.exe"), $"/select,\"{LogService.Path}\"")
                     : new System.Diagnostics.ProcessStartInfo(LogService.Directory) { UseShellExecute = true };
 
                 System.Diagnostics.Process.Start(start);
@@ -307,8 +318,13 @@ namespace NewStart
             StartWithWindowsCheck.IsChecked = s.StartWithWindows;
             ShowRecommendedCheck.IsChecked  = s.ShowRecommended;
             ShowWindowsStartButtonCheck.IsChecked = s.ShowWindowsStartButton;
+            ShowAccountCheck.IsChecked      = s.ShowAccount;
             SearchWebCheck.IsChecked        = s.SearchWeb;
             ShowRecentlyAddedCheck.IsChecked = s.ShowRecentlyAdded;
+            RecommendedPreviewCheck.IsChecked = s.RecommendedPreview;
+            PinnedPagesCheck.IsChecked       = s.PinnedPages;
+            Select(RecommendedPlacementCombo, s.RecommendedPlacement.ToString());
+            ResetHeightButton.IsEnabled      = s.MenuHeight > 0;
 
             Select(EngineCombo, s.SearchEngine.ToString());
             SearchEngineUrlBox.Text = s.SearchEngineUrl;
@@ -327,6 +343,7 @@ namespace NewStart
             UpdateColorPreview(s.AccentColor);
 
             RefreshFooterList();
+            RefreshWinXList();
 
             _layoutWas = s.Layout;
             UpdateDependentState();
@@ -477,6 +494,128 @@ namespace NewStart
             }
         }
 
+        // ── Start button menu ────────────────────────────────────────────────
+
+        /// <summary>
+        /// What is in the menu, in its order, then everything else, unticked. A change is saved as
+        /// it is made and the list redrawn, after the click that made it has finished.
+        /// </summary>
+        private void RefreshWinXList()
+        {
+            WinXPanel.Children.Clear();
+
+            var items = _settings.Settings.WinXItems;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] == WinXEntry.Divider)
+                    WinXPanel.Children.Add(WinXRow(DividerLabel(), i, items.Count));
+                else if (WinXEntry.Find(items[i]) is { IsAvailable: true } entry)
+                    WinXPanel.Children.Add(WinXRow(WinXCheck(entry, shown: true), i, items.Count));
+            }
+
+            foreach (var entry in WinXEntry.All.Where(e => e.IsAvailable &&
+                         !items.Contains(e.Key, StringComparer.OrdinalIgnoreCase)))
+                WinXPanel.Children.Add(WinXRow(WinXCheck(entry, shown: false), -1, 0));
+        }
+
+        private CheckBox WinXCheck(WinXEntry entry, bool shown)
+        {
+            var box = new CheckBox
+            {
+                Style     = (Style)FindResource("SettingsCheckBoxStyle"),
+                Content   = entry.Label,
+                IsChecked = shown,
+                Margin    = new Thickness(0),
+            };
+
+            box.Click += (_, _) => ChangeWinX(items =>
+            {
+                if (box.IsChecked == true) items.Add(entry.Key);
+                else items.RemoveAll(k => string.Equals(k, entry.Key, StringComparison.OrdinalIgnoreCase));
+            });
+
+            return box;
+        }
+
+        private TextBlock DividerLabel() => new()
+        {
+            Text              = "──────  Divider",
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground        = (Brush)FindResource("SubtextBrush"),
+        };
+
+        /// <param name="index">Where the row is in the saved list; -1 for one that is not in it.</param>
+        private Grid WinXRow(FrameworkElement content, int index, int count)
+        {
+            var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(content);
+
+            if (index < 0) return row;
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            Grid.SetColumn(buttons, 1);
+            row.Children.Add(buttons);
+
+            void Move(int by) => ChangeWinX(items =>
+            {
+                var key = items[index];
+                items.RemoveAt(index);
+                items.Insert(index + by, key);
+            });
+
+            buttons.Children.Add(WinXButton("", "Move up",   index > 0,         () => Move(-1)));
+            buttons.Children.Add(WinXButton("", "Move down", index < count - 1, () => Move(1)));
+
+            if (content is TextBlock)
+                buttons.Children.Add(WinXButton("", "Remove divider", true, () => ChangeWinX(items => items.RemoveAt(index))));
+
+            return row;
+        }
+
+        private Button WinXButton(string glyph, string tip, bool enabled, Action click)
+        {
+            var button = new Button
+            {
+                Style     = (Style)FindResource("IconButtonStyle"),
+                Width     = 26,
+                Height    = 26,
+                Margin    = new Thickness(2, 0, 0, 0),
+                ToolTip   = tip,
+                IsEnabled = enabled,
+                Opacity   = enabled ? 1 : 0.35,
+                Content   = new TextBlock { Style = (Style)FindResource("GlyphStyle"), Text = glyph, FontSize = 10 },
+            };
+            System.Windows.Automation.AutomationProperties.SetName(button, tip);
+            button.Click += (_, _) => click();
+            return button;
+        }
+
+        private void ChangeWinX(Action<List<string>> change)
+        {
+            change(_settings.Settings.WinXItems);
+            _settings.Save();
+            Dispatcher.InvokeAsync(RefreshWinXList);
+        }
+
+        private void AddWinXDivider_Click(object sender, RoutedEventArgs e) =>
+            ChangeWinX(items => items.Add(WinXEntry.Divider));
+
+        private void ResetWinX_Click(object sender, RoutedEventArgs e) => ChangeWinX(items =>
+        {
+            items.Clear();
+            items.AddRange(WinXEntry.Defaults);
+        });
+
+        private void ResetHeight_Click(object sender, RoutedEventArgs e)
+        {
+            _settings.Settings.MenuHeight = 0;
+            _settings.Save();
+            ResetHeightButton.IsEnabled = false;
+        }
+
         /// <summary>Every control applies itself as soon as it changes.</summary>
         private void WireChanges()
         {
@@ -484,7 +623,8 @@ namespace NewStart
                      {
                          EnableReplacementCheck, ReplaceStartButtonCheck, StartWithWindowsCheck,
                          VerboseLoggingCheck, ShowRecommendedCheck, ShowWindowsStartButtonCheck,
-                         SearchWebCheck, UseSystemAccentCheck, ShowRecentlyAddedCheck
+                         SearchWebCheck, UseSystemAccentCheck, ShowRecentlyAddedCheck,
+                         RecommendedPreviewCheck, PinnedPagesCheck, ShowAccountCheck
                      })
             {
                 toggle.Checked   += (_, _) => Changed();
@@ -494,7 +634,8 @@ namespace NewStart
             foreach (var combo in new[]
                      {
                          MenuStyleCombo, LayoutCombo, AllAppsStyleCombo, ColumnsCombo,
-                         EngineCombo, ThemeCombo, BackdropCombo, SearchPositionCombo
+                         EngineCombo, ThemeCombo, BackdropCombo, SearchPositionCombo,
+                         RecommendedPlacementCombo
                      })
             {
                 combo.SelectionChanged += (_, _) => Changed();
@@ -693,6 +834,174 @@ namespace NewStart
             MaintenanceStatus.Text = "Pinned apps reset. They rebuild the next time the menu opens.";
         }
 
+        // ── Profiles ─────────────────────────────────────────────────────────
+
+        /// <summary>Any change may move the settings off the active profile, or back onto it.</summary>
+        private void OnSettingsSaved(object? sender, EventArgs e) => Dispatcher.InvokeAsync(RefreshProfiles);
+
+        /// <summary>A restore, or a profile switched to from here or from the tray: everything on the page is stale.</summary>
+        private void OnSettingsReplaced(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() =>
+        {
+            _typingPause.Stop();
+            LoadFromSettings();
+            RefreshProfiles();
+        });
+
+        /// <summary>
+        /// Lists the profiles, with the active one chosen, and says whether the settings have moved
+        /// on from it. Without an active profile the list shows a "none" entry, so choosing any
+        /// real one is a change of selection.
+        /// </summary>
+        private void RefreshProfiles()
+        {
+            var    profiles = _settings.ListProfiles();
+            string? active  = profiles.FirstOrDefault(n =>
+                string.Equals(n, _settings.Settings.ActiveProfile, StringComparison.OrdinalIgnoreCase));
+            bool   matches  = active is not null && _settings.MatchesProfile(active);
+
+            bool wasLoading = _loading;
+            _loading = true;
+
+            ProfileCombo.Items.Clear();
+            if (active is null)
+                ProfileCombo.Items.Add(new ComboBoxItem { Tag = string.Empty, Content = profiles.Count == 0 ? "No profiles yet" : "No profile" });
+            foreach (var name in profiles)
+                ProfileCombo.Items.Add(new ComboBoxItem { Tag = name, Content = name });
+            Select(ProfileCombo, active ?? string.Empty);
+
+            _loading = wasLoading;
+
+            ProfileCombo.IsEnabled          = profiles.Count > 0;
+            UpdateProfileButton.Visibility  = active is not null && !matches ? Visibility.Visible : Visibility.Collapsed;
+            DeleteProfileButton.Visibility  = active is not null ? Visibility.Visible : Visibility.Collapsed;
+
+            ProfileCard.Description = active is null
+                ? "Save everything on this page, and your pins, as a profile to switch back to later."
+                : matches
+                    ? $"Using {active}. Pick another profile to switch to it."
+                    : $"Using {active}, changed since it was saved.";
+        }
+
+        private void ProfileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+
+            string name = Selected(ProfileCombo);
+            if (name.Length == 0 ||
+                string.Equals(name, _settings.Settings.ActiveProfile, StringComparison.OrdinalIgnoreCase)) return;
+
+            if (_typingPause.IsEnabled) { _typingPause.Stop(); Apply(); }
+
+            // Switching replaces the pins too, so say so when what is here now is not kept anywhere.
+            if (!_settings.ListProfiles().Any(_settings.MatchesProfile))
+            {
+                var answer = MessageBox.Show(this,
+                    $"Your current settings and pins are not saved in a profile. Switch to {name} anyway?",
+                    "NewStart", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+                if (answer != MessageBoxResult.Yes)
+                {
+                    Dispatcher.InvokeAsync(RefreshProfiles);
+                    return;
+                }
+            }
+
+            if (_settings.SwitchToProfile(name, out string error)) ShowProfileStatus($"Switched to {name}.");
+            else
+            {
+                ShowProfileStatus(error);
+                Dispatcher.InvokeAsync(RefreshProfiles);
+            }
+        }
+
+        private void UpdateProfile_Click(object sender, RoutedEventArgs e)
+        {
+            if (_settings.Settings.ActiveProfile is not { } name) return;
+            SaveProfile(name);
+        }
+
+        private void NewProfile_Click(object sender, RoutedEventArgs e)
+        {
+            ProfileNameBox.Text         = string.Empty;
+            ProfileNamePanel.Visibility = Visibility.Visible;
+            NewProfileButton.IsEnabled  = false;
+            ShowProfileStatus(null);
+            ProfileNameBox.Focus();
+            LayoutSections();
+        }
+
+        private void CancelProfile_Click(object sender, RoutedEventArgs e) => CloseProfileEditor();
+
+        private void CloseProfileEditor()
+        {
+            ProfileNamePanel.Visibility = Visibility.Collapsed;
+            NewProfileButton.IsEnabled  = true;
+            LayoutSections();
+        }
+
+        private void ProfileNameBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)       { ConfirmProfile_Click(sender, e); e.Handled = true; }
+            else if (e.Key == Key.Escape) { CloseProfileEditor();            e.Handled = true; }
+        }
+
+        private void ConfirmProfile_Click(object sender, RoutedEventArgs e)
+        {
+            if (SettingsService.CleanProfileName(ProfileNameBox.Text, out string error) is not { } name)
+            {
+                ShowProfileStatus(error);
+                return;
+            }
+
+            if (_settings.ListProfiles().Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                var answer = MessageBox.Show(this,
+                    $"There is already a profile called {name}. Replace it with the current settings and pins?",
+                    "NewStart", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+                if (answer != MessageBoxResult.Yes) return;
+            }
+
+            if (SaveProfile(name)) CloseProfileEditor();
+        }
+
+        private bool SaveProfile(string name)
+        {
+            if (_typingPause.IsEnabled) { _typingPause.Stop(); Apply(); }
+
+            if (!_settings.SaveProfile(name, out string error))
+            {
+                ShowProfileStatus(error);
+                return false;
+            }
+
+            ShowProfileStatus($"Saved {_settings.Settings.ActiveProfile}.");
+            RefreshProfiles();
+            return true;
+        }
+
+        private void DeleteProfile_Click(object sender, RoutedEventArgs e)
+        {
+            if (_settings.Settings.ActiveProfile is not { } name) return;
+
+            var answer = MessageBox.Show(this,
+                $"Delete the profile {name}? Your current settings and pins stay as they are.",
+                "NewStart", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+            if (answer != MessageBoxResult.Yes) return;
+
+            if (_settings.DeleteProfile(name, out string error)) ShowProfileStatus($"Deleted {name}.");
+            else                                                 ShowProfileStatus(error);
+
+            RefreshProfiles();
+        }
+
+        private void ShowProfileStatus(string? text)
+        {
+            ProfileStatus.Text       = text ?? string.Empty;
+            ProfileStatus.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         // ── Backup ───────────────────────────────────────────────────────────
 
         private void ExportSettings_Click(object sender, RoutedEventArgs e)
@@ -731,19 +1040,36 @@ namespace NewStart
 
             if (dialog.ShowDialog(this) != true) return;
 
-            var answer = MessageBox.Show(this,
-                "Replace your current settings and pinned apps with the ones in this backup?",
-                "NewStart", MessageBoxButton.YesNo, MessageBoxImage.Question);
-
-            if (answer != MessageBoxResult.Yes) return;
-
-            _typingPause.Stop();
-
-            if (!_settings.Import(dialog.FileName, out string error))
+            if (!Services.SettingsService.TryLoadBackup(dialog.FileName, out var backup, out string error))
             {
                 MaintenanceStatus.Text = error;
                 return;
             }
+
+            // A footer button opens whatever it names in one click, so a backup from somewhere
+            // else gets to say what it would add before it is trusted with that.
+            var known = new HashSet<string>(
+                _settings.Settings.CustomFooterButtons.Select(c => c.Target.Trim()), StringComparer.OrdinalIgnoreCase);
+            var added = backup.CustomFooterButtons
+                .Select(c => c.Target.Trim())
+                .Where(t => !known.Contains(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            string question = "Replace your current settings and pinned apps with the ones in this backup?";
+            if (added.Count > 0)
+                question += "\n\nIt adds footer buttons that open:\n" +
+                            string.Join("\n", added.Take(10).Select(t => "  • " + t)) +
+                            (added.Count > 10 ? $"\n  …and {added.Count - 10} more" : string.Empty) +
+                            "\n\nOnly restore a backup you made yourself or trust.";
+
+            var answer = MessageBox.Show(this, question, "NewStart", MessageBoxButton.YesNo,
+                                         added.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Question);
+
+            if (answer != MessageBoxResult.Yes) return;
+
+            _typingPause.Stop();
+            _settings.Import(backup, dialog.FileName);
 
             LoadFromSettings();
             MaintenanceStatus.Text = "Restored. Your pins come back the next time the menu opens.";
@@ -774,6 +1100,7 @@ namespace NewStart
             s.StartWithWindows   = StartWithWindowsCheck.IsChecked   == true;
             s.ShowRecommended    = ShowRecommendedCheck.IsChecked    == true;
             s.ShowWindowsStartButton = ShowWindowsStartButtonCheck.IsChecked == true;
+            s.ShowAccount        = ShowAccountCheck.IsChecked        == true;
             // The footer's own order stands — it is set by dragging there — with anything newly
             // ticked joining at the end and anything unticked dropping out.
             var ticked = FooterChecks.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList();
@@ -782,6 +1109,9 @@ namespace NewStart
             s.FooterButtons = order;
             s.SearchWeb          = SearchWebCheck.IsChecked          == true;
             s.ShowRecentlyAdded  = ShowRecentlyAddedCheck.IsChecked  == true;
+            s.RecommendedPreview = RecommendedPreviewCheck.IsChecked == true;
+            s.PinnedPages        = PinnedPagesCheck.IsChecked        == true;
+            s.RecommendedPlacement = Parse(RecommendedPlacementCombo, RecommendedPlacement.Below);
 
             s.SearchEngine = Parse(EngineCombo, SearchEngines.Default);
 
