@@ -98,7 +98,8 @@ namespace NewStart.Services
             lock (_refreshGate) return _refreshAgain;
         }
 
-        private void Publish(List<AppEntry> apps)
+        /// <summary>Swaps in a new index. Internal so the tests can give it apps without the shell.</summary>
+        internal void Publish(List<AppEntry> apps)
         {
             var byId = apps.GroupBy(a => a.Id, StringComparer.OrdinalIgnoreCase)
                            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);

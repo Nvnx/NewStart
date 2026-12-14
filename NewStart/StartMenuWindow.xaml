@@ -353,10 +353,15 @@
                                          Margin="4,0,4,4"
                                          LostFocus="FolderName_LostFocus"
                                          KeyDown="FolderName_KeyDown"/>
-                                <WrapPanel x:Name="FolderItems"
-                                           MaxWidth="344"
-                                           ItemWidth="{StaticResource TileSize}"
-                                           ItemHeight="{StaticResource TileSize}"/>
+                                <!-- Four rows, then it scrolls: a live folder can hold far more than an app folder. -->
+                                <ScrollViewer MaxHeight="344"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <WrapPanel x:Name="FolderItems"
+                                               MaxWidth="344"
+                                               ItemWidth="{StaticResource TileSize}"
+                                               ItemHeight="{StaticResource TileSize}"/>
+                                </ScrollViewer>
                             </StackPanel>
                         </Border>
                         </AdornerDecorator>

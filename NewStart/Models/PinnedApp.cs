@@ -37,6 +37,14 @@ namespace NewStart.Models
         public TileSpan Size { get; set; }
 
         /// <summary>
+        /// A pinned folder that opens in Start, showing what is in it, rather than in File Explorer.
+        /// Only for <see cref="PinKind.Directory"/>. A build from before this reads it as an
+        /// ordinary folder pin, which is what it falls back to.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool OpenInStart { get; set; }
+
+        /// <summary>
         /// Non-null when this entry is a folder rather than an app, in which case it holds the
         /// apps inside and <see cref="Name"/> is the folder's label. Left out of the settings file
         /// entirely for ordinary pins, so files written before folders existed still load.

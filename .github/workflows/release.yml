@@ -1,0 +1,88 @@
+# Builds, tests and publishes a release — and runs for nothing else. Pushing a tag vX.Y.Z is the
+# only way in: no branch push, pull request or manual run starts it, so nothing unfinished is ever
+# built into a download. A release only appears once every check below has passed and both files
+# are uploaded; until then it is a draft, which the in-app updater never looks at.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the main-branch check below needs the history
+
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = ([xml](Get-Content NewStart\NewStart.csproj -Raw)).Project.PropertyGroup.Version |
+              Where-Object { $_ } | Select-Object -First 1
+
+          if ($TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Tag $TAG is not a release tag (vX.Y.Z)."
+          }
+          if ($TAG -ne "v$version") {
+            throw "Tag $TAG does not match <Version>$version</Version> in NewStart.csproj. Bump the version, then tag."
+          }
+
+          # Only what has landed on main is released: a tag on a work-in-progress branch is refused.
+          git fetch origin main --quiet
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Tag $TAG points at a commit that is not on main." }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build and test
+        run: |
+          dotnet build NewStart.sln -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Build failed." }
+          dotnet test NewStart.sln -c Release --no-build --logger "trx;LogFileName=results.trx"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
+
+      - name: Install Inno Setup
+        run: |
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Could not install Inno Setup." }
+
+      - name: Build the downloads
+        run: ./build.ps1
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # A draft first, with both files on it; published only once both are up.
+          gh release create $TAG dist/NewStart.exe dist/NewStart-Setup.exe `
+              --draft --verify-tag --title "NewStart $($TAG.TrimStart('v'))" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the release." }
+
+          gh release edit $TAG --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish the release." }
+
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: "**/TestResults/*.trx"
+          if-no-files-found: ignore

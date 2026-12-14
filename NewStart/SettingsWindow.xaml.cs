@@ -282,6 +282,10 @@ namespace NewStart
 
         private void OpenLog_Click(object sender, RoutedEventArgs e) => _app.OpenLog();
 
+        private void ReportBug_Click(object sender, RoutedEventArgs e) => _app.OpenBugReport();
+
+        private void CheckUpdates_Click(object sender, RoutedEventArgs e) => _ = _app.CheckForUpdatesAsync(asked: true);
+
         /// <summary>Explorer, open on the logs folder with the current log selected.</summary>
         private void ShowLogFolder_Click(object sender, RoutedEventArgs e)
         {
@@ -316,10 +320,12 @@ namespace NewStart
 
             VerboseLoggingCheck.IsChecked   = s.VerboseLogging;
             StartWithWindowsCheck.IsChecked = s.StartWithWindows;
+            CheckForUpdatesCheck.IsChecked  = s.CheckForUpdates;
             ShowRecommendedCheck.IsChecked  = s.ShowRecommended;
             ShowWindowsStartButtonCheck.IsChecked = s.ShowWindowsStartButton;
             ShowAccountCheck.IsChecked      = s.ShowAccount;
             SearchWebCheck.IsChecked        = s.SearchWeb;
+            IndexFileNamesCheck.IsChecked   = s.IndexFileNames;
             ShowRecentlyAddedCheck.IsChecked = s.ShowRecentlyAdded;
             RecommendedPreviewCheck.IsChecked = s.RecommendedPreview;
             PinnedPagesCheck.IsChecked       = s.PinnedPages;
@@ -622,8 +628,8 @@ namespace NewStart
             foreach (var toggle in new ToggleButton[]
                      {
                          EnableReplacementCheck, ReplaceStartButtonCheck, StartWithWindowsCheck,
-                         VerboseLoggingCheck, ShowRecommendedCheck, ShowWindowsStartButtonCheck,
-                         SearchWebCheck, UseSystemAccentCheck, ShowRecentlyAddedCheck,
+                         VerboseLoggingCheck, ShowRecommendedCheck, ShowWindowsStartButtonCheck, CheckForUpdatesCheck,
+                         SearchWebCheck, IndexFileNamesCheck, UseSystemAccentCheck, ShowRecentlyAddedCheck,
                          RecommendedPreviewCheck, PinnedPagesCheck, ShowAccountCheck
                      })
             {
@@ -1098,6 +1104,7 @@ namespace NewStart
             s.Hotkey             = _hotkey.IsUsable ? _hotkey.ToString() : string.Empty;
             s.VerboseLogging     = VerboseLoggingCheck.IsChecked     == true;
             s.StartWithWindows   = StartWithWindowsCheck.IsChecked   == true;
+            s.CheckForUpdates    = CheckForUpdatesCheck.IsChecked    == true;
             s.ShowRecommended    = ShowRecommendedCheck.IsChecked    == true;
             s.ShowWindowsStartButton = ShowWindowsStartButtonCheck.IsChecked == true;
             s.ShowAccount        = ShowAccountCheck.IsChecked        == true;
@@ -1108,6 +1115,7 @@ namespace NewStart
             order.AddRange(ticked.Where(k => !order.Contains(k, StringComparer.OrdinalIgnoreCase)));
             s.FooterButtons = order;
             s.SearchWeb          = SearchWebCheck.IsChecked          == true;
+            s.IndexFileNames     = IndexFileNamesCheck.IsChecked     == true;
             s.ShowRecentlyAdded  = ShowRecentlyAddedCheck.IsChecked  == true;
             s.RecommendedPreview = RecommendedPreviewCheck.IsChecked == true;
             s.PinnedPages        = PinnedPagesCheck.IsChecked        == true;

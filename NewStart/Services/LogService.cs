@@ -51,8 +51,8 @@ namespace NewStart.Services
         {
             try
             {
-                Directory = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), appName, "logs");
+                // Beside the settings, wherever they are: a portable copy keeps its log with it.
+                Directory = System.IO.Path.Combine(DataLocation.Directory, "logs");
 
                 System.IO.Directory.CreateDirectory(Directory);
 

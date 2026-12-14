@@ -69,6 +69,19 @@ namespace NewStart
         {
             base.OnStartup(e);
 
+            // A guard is a copy that only waits for the running one to end. It claims nothing,
+            // writes no log of its own and shows nothing: before any of that is set up, it leaves.
+            if (e.Args.Any(a => a.Equals(GuardService.Switch, StringComparison.OrdinalIgnoreCase)))
+            {
+                new Thread(() =>
+                {
+                    try { GuardService.Watch(e.Args); }
+                    finally { Dispatcher.InvokeAsync(Shutdown); }
+                })
+                { IsBackground = true, Name = "Guard" }.Start();
+                return;
+            }
+
             // Whatever folder this was started from is no place for the shell to look for the
             // programs the menu starts by name. Nothing here uses relative paths.
             try { Environment.CurrentDirectory = Environment.SystemDirectory; } catch { }
@@ -78,6 +91,7 @@ namespace NewStart
             bool openPrefs  = e.Args.Any(a => a.Equals("--settings", StringComparison.OrdinalIgnoreCase));
             bool repairOnly = e.Args.Any(a => a.Equals("--repair",   StringComparison.OrdinalIgnoreCase));
             bool restarted  = e.Args.Any(a => a.Equals(RestartedSwitch, StringComparison.OrdinalIgnoreCase));
+            bool quiet      = e.Args.Any(a => a.Equals("--quiet",    StringComparison.OrdinalIgnoreCase));
 
             // --repair is exempt: it is for a desktop the running copy may be the cause of.
             if (!repairOnly && !ClaimSingleInstance(restarted))
@@ -91,11 +105,16 @@ namespace NewStart
 
             // Before the log, because it may be about to move the folder the log writes into.
             string? carriedOver = LegacyData.Migrate();
+            string? portable    = DataLocation.CarryOverToPortable();
 
             LogService.Start("NewStart",
                               typeof(App).Assembly.GetName().Version?.ToString() ?? "dev");
 
             if (carriedOver is not null) LogService.Info(carriedOver);
+            if (portable    is not null) LogService.Info(portable);
+            LogService.Info(DataLocation.IsPortable
+                ? $"Portable mode: data is kept in {DataLocation.Directory}."
+                : $"Data is kept in {DataLocation.Directory}.");
 
             // --repair is for a desktop where Start is already broken and this app is the reason:
             // it gives the shell back everything a previous run took and leaves again, touching
@@ -104,9 +123,12 @@ namespace NewStart
             {
                 RepairShellStartMenu();
                 RecoveryService.EndRun();
-                MessageBox.Show("The built-in Start menu has been handed back.\n\n" +
-                                "Press the Windows key to check it opens.",
-                                "NewStart", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                // --quiet is the setup's: it runs this after closing a copy that would not go.
+                if (!quiet)
+                    MessageBox.Show("The built-in Start menu has been handed back.\n\n" +
+                                    "Press the Windows key to check it opens.",
+                                    "NewStart", MessageBoxButton.OK, MessageBoxImage.Information);
                 IsShuttingDown = true;
                 Shutdown();
                 return;
@@ -135,6 +157,12 @@ namespace NewStart
 
             SettingsService.Load();
             LogService.Verbose = SettingsService.Settings.VerboseLogging;
+
+            // The setup writes the Run entry and the uninstaller removes it; the setting follows.
+            SettingsService.Settings.StartWithWindows = SettingsService.IsStartWithWindowsRegistered();
+
+            UpdateService.RemoveLeftovers();
+            ListenForExitRequest();
 
             // Asked before anything is claimed, because its whole purpose is to stop this run
             // claiming anything.
@@ -166,7 +194,13 @@ namespace NewStart
 
             ApplyHooks();
 
+            // Only while this run holds the Windows key: that is what a sudden end leaves broken.
+            if (!_hooksDisabled) GuardService.Launch();
+
             StartHealthTimer();
+
+            _checkUpdates = SettingsService.Settings.CheckForUpdates;
+            ScheduleUpdateCheck(UpdateFirstCheck);
 
             if (_safeMode) Dispatcher.InvokeAsync(WarnAboutSafeMode, DispatcherPriority.ApplicationIdle);
 
@@ -203,10 +237,43 @@ namespace NewStart
             ThemeService.Dispose();
             SettingsService.Dispose();
 
+            _exitRequestWait?.Unregister(null);
+            _exitRequest?.Dispose();
+
             ReleaseSingleInstance();
             LogService.Flush();
 
             base.OnExit(e);
+        }
+
+        // ── Asked to leave ───────────────────────────────────────────────────
+
+        /// <summary>
+        /// Set by the setup and the uninstaller, so they can close this copy the way the tray's
+        /// Exit does. Killing it instead skips the shutdown that gives the shell back its Start
+        /// window, and leaves a desktop with no Start menu at all.
+        /// </summary>
+        private const string ExitEventName = @"Local\NewStart.Exit";
+
+        private EventWaitHandle?      _exitRequest;
+        private RegisteredWaitHandle? _exitRequestWait;
+
+        private void ListenForExitRequest()
+        {
+            try
+            {
+                _exitRequest     = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
+                _exitRequestWait = ThreadPool.RegisterWaitForSingleObject(_exitRequest, (_, _) =>
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        LogService.Info("Asked to exit by the setup.");
+                        ExitApp();
+                    }), null, Timeout.Infinite, executeOnlyOnce: true);
+            }
+            catch (Exception ex)
+            {
+                LogService.Warn($"Could not listen for the setup's exit request: {ex.Message}");
+            }
         }
 
         // ── Single instance ──────────────────────────────────────────────────
@@ -215,7 +282,10 @@ namespace NewStart
         /// Passed by <see cref="Restart"/>, so the new process waits for the old one to let go
         /// instead of finding it still running and leaving.
         /// </summary>
-        private const string RestartedSwitch = "--restarted";
+        internal const string RestartedSwitch = "--restarted";
+
+        /// <summary>Held by the running copy, and only by it: a guard looks for it to see whether one is.</summary>
+        internal const string InstanceMutexName = @"Local\NewStart.SingleInstance";
 
         private static Mutex? _instanceMutex;
         private static bool   _ownsInstance;
@@ -229,7 +299,7 @@ namespace NewStart
         {
             try
             {
-                _instanceMutex = new Mutex(false, @"Local\NewStart.SingleInstance");
+                _instanceMutex = new Mutex(false, InstanceMutexName);
                 _ownsInstance  = _instanceMutex.WaitOne(waitForPrevious ? TimeSpan.FromSeconds(10) : TimeSpan.Zero);
             }
             catch (AbandonedMutexException)
@@ -268,7 +338,8 @@ namespace NewStart
             if (++_reportedFaults > MaxReportedFaults) return;
 
             ShowWarning($"Something went wrong:\n{e.Exception.Message}\n\n" +
-                        $"Logged to:\n{LogService.Path}");
+                        $"Logged to:\n{LogService.Path}\n\n" +
+                        "To send it to us, use Report a bug in the tray menu.");
         }
 
         // ── Menu window ──────────────────────────────────────────────────────
@@ -602,6 +673,12 @@ namespace NewStart
             LogService.Verbose = SettingsService.Settings.VerboseLogging;
             ThemeService.Apply(SettingsService.Settings);
             ApplyHooks();
+
+            if (_checkUpdates != SettingsService.Settings.CheckForUpdates)
+            {
+                _checkUpdates = SettingsService.Settings.CheckForUpdates;
+                ScheduleUpdateCheck(UpdateFirstCheck);
+            }
         }
 
         // ── Recovery ─────────────────────────────────────────────────────────
@@ -679,6 +756,14 @@ namespace NewStart
         private void BuildTrayIcon()
         {
             var menu = new WinForms.ContextMenuStrip();
+
+            // Shown only once a newer release is known.
+            _updateItem = new WinForms.ToolStripMenuItem("Update") { Visible = false };
+            _updateItem.Click += (_, _) => ApplyUpdate();
+            _updateSeparator = new WinForms.ToolStripSeparator { Visible = false };
+            menu.Items.Add(_updateItem);
+            menu.Items.Add(_updateSeparator);
+
             menu.Items.Add("Open Start menu",   null, (_, _) => ShowStartMenu());
             menu.Items.Add("Windows Start menu", null, (_, _) => ShowWindowsStart());
             menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -686,6 +771,8 @@ namespace NewStart
             menu.Items.Add(BuildProfilesMenu());
             menu.Items.Add("Refresh app list", null, (_, _) => AppIndex.RefreshAsync());
             menu.Items.Add("Open log",         null, (_, _) => OpenLog());
+            menu.Items.Add("Report a bug",     null, (_, _) => OpenBugReport());
+            menu.Items.Add("Check for updates", null, (_, _) => _ = CheckForUpdatesAsync(asked: true));
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("Restart",         null, (_, _) => Restart());
             menu.Items.Add("Exit",            null, (_, _) => ExitApp());
@@ -697,6 +784,8 @@ namespace NewStart
                 Visible          = true,
                 ContextMenuStrip = menu,
             };
+
+            _trayIcon.BalloonTipClicked += (_, _) => { if (_update is not null) ApplyUpdate(); };
 
             _trayIcon.MouseClick += (_, args) =>
             {
@@ -731,6 +820,171 @@ namespace NewStart
             return SystemIcons.Application;
         }
 
+        // ── Updates ──────────────────────────────────────────────────────────
+
+        private static readonly TimeSpan UpdateFirstCheck = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan UpdateEvery      = TimeSpan.FromHours(24);
+        private static readonly TimeSpan UpdateRetry      = TimeSpan.FromHours(1);
+
+        private WinForms.ToolStripMenuItem?  _updateItem;
+        private WinForms.ToolStripSeparator? _updateSeparator;
+        private DispatcherTimer?             _updateTimer;
+        private UpdateService.Release?       _update;          // a newer release, once one is known
+        private bool                         _updateBusy;      // checking or installing
+        private string?                      _updateNotified;  // version already announced
+        private bool                         _checkUpdates;
+
+        /// <summary>The next automatic check, or none when automatic checks are off.</summary>
+        private void ScheduleUpdateCheck(TimeSpan delay)
+        {
+            if (_updateTimer is null)
+            {
+                _updateTimer = new DispatcherTimer(DispatcherPriority.Background);
+                _updateTimer.Tick += (_, _) =>
+                {
+                    _updateTimer.Stop();
+                    if (_updateBusy) ScheduleUpdateCheck(UpdateRetry);
+                    else             _ = CheckForUpdatesAsync(asked: false);
+                };
+            }
+
+            _updateTimer.Stop();
+            if (!SettingsService.Settings.CheckForUpdates) return;
+
+            _updateTimer.Interval = delay;
+            _updateTimer.Start();
+        }
+
+        /// <param name="asked">The user wants to hear the outcome, whatever it is.</param>
+        public async Task CheckForUpdatesAsync(bool asked)
+        {
+            if (_updateBusy)
+            {
+                if (asked) ShowInfo("NewStart is already checking for or installing an update.");
+                return;
+            }
+
+            _updateBusy = true;
+            UpdateService.Release? release;
+
+            try
+            {
+                release = await UpdateService.CheckAsync();
+            }
+            catch (Exception ex)
+            {
+                _updateBusy = false;
+                LogService.Warn($"Update check failed: {ex.GetType().Name}: {ex.Message}");
+
+                // Offline or GitHub unreachable: try again sooner than usual.
+                ScheduleUpdateCheck(UpdateRetry);
+                if (asked) ShowWarning($"Couldn't check for updates.\n\n{ex.Message}");
+                return;
+            }
+
+            _updateBusy = false;
+            ScheduleUpdateCheck(UpdateEvery);
+
+            _update = release;
+            RefreshUpdateItem();
+
+            string current = UpdateService.CurrentVersion.ToString(3);
+
+            if (release is null)
+            {
+                LogService.Info($"Update check: {current} is the latest.");
+                if (asked) ShowInfo($"NewStart is up to date (version {current}).");
+                return;
+            }
+
+            LogService.Info($"Update check: {release.Version} is available (this is {current}).");
+
+            if (asked)
+            {
+                string what = UpdateService.CanInstall(release)
+                    ? "Install it now? NewStart restarts by itself."
+                    : "Open the download page?";
+
+                if (MessageBox.Show($"NewStart {release.Version} is available (you have {current}).\n\n{what}",
+                                    "NewStart", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+                    ApplyUpdate();
+            }
+            else if (_updateNotified != release.Version)
+            {
+                _updateNotified = release.Version;
+                _trayIcon?.ShowBalloonTip(10_000, "NewStart update",
+                    $"Version {release.Version} is available. Click here, or use the tray menu, to get it.",
+                    WinForms.ToolTipIcon.Info);
+            }
+        }
+
+        private void RefreshUpdateItem()
+        {
+            if (_updateItem is null || _updateSeparator is null) return;
+
+            _updateItem.Visible = _updateSeparator.Visible = _update is not null;
+            if (_update is not null)
+                _updateItem.Text = $"{(UpdateService.CanInstall(_update) ? "Update to" : "Download")} NewStart {_update.Version}…";
+        }
+
+        /// <summary>
+        /// Installs the known update — or, for a copy that cannot update itself, opens the
+        /// release page. The download is checked before anything is replaced; this copy then
+        /// exits and the new version (or the setup that installs it) takes over.
+        /// </summary>
+        public async void ApplyUpdate()
+        {
+            var release = _update;
+            if (release is null || _updateBusy) return;
+
+            if (!UpdateService.CanInstall(release))
+            {
+                OpenInBrowser(release.Page);
+                return;
+            }
+
+            _updateBusy = true;
+            if (_updateItem is not null) _updateItem.Enabled = false;
+            _trayIcon?.ShowBalloonTip(5_000, "NewStart update", $"Downloading version {release.Version}…", WinForms.ToolTipIcon.Info);
+
+            try
+            {
+                var handover = await UpdateService.PrepareAsync(release);
+                LogService.Info($"Update to {release.Version} ready; handing over to {handover.Program}.");
+
+                // The setup waits for this copy to exit before it installs; the new exe waits for
+                // the single-instance claim to be let go, as after a restart.
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(handover.Program, handover.Arguments)
+                {
+                    UseShellExecute = true,
+                });
+
+                ExitApp();
+            }
+            catch (Exception ex)
+            {
+                _updateBusy = false;
+                if (_updateItem is not null) _updateItem.Enabled = true;
+
+                LogService.Error("Installing an update", ex);
+                ShowWarning($"NewStart couldn't install the update: {ex.Message}\n\n" +
+                            $"You can download it from {UpdateService.ReleasePage}");
+            }
+        }
+
+        private static void OpenInBrowser(string url)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                LogService.Warn($"Could not open {url}: {ex.Message}");
+            }
+        }
+
+
         // ── Actions ──────────────────────────────────────────────────────────
 
         public void OpenSettings()
@@ -740,6 +994,21 @@ namespace NewStart
 
             _settingsWindow.Show();
             _settingsWindow.Activate();
+        }
+
+        public void OpenBugReport() => BugReportWindow.ShowOrActivate();
+
+        /// <summary>The settings and run state that matter when reading a bug report.</summary>
+        internal string DescribeForReport()
+        {
+            var s = SettingsService.Settings;
+            string hooks = _safeMode ? "off (safe mode)"
+                         : _hooksDisabled ? "off (--no-hook)"
+                         : _keyboardHook is not null ? "on" : "not installed";
+
+            return $"Windows key hook: {hooks}; Start button watcher: {(_startButtonWatcher is not null ? "on" : "off")}\n" +
+                   $"Replace Start: {s.EnableReplacement}; replace Start button: {s.ReplaceStartButton}; " +
+                   $"style: {s.MenuStyle}; theme: {s.Theme}; backdrop: {s.Backdrop}; detailed logging: {s.VerboseLogging}";
         }
 
         internal void OpenLog()
@@ -788,6 +1057,9 @@ namespace NewStart
             IsShuttingDown = true;
             Shutdown();
         }
+
+        private static void ShowInfo(string message) =>
+            MessageBox.Show(message, "NewStart", MessageBoxButton.OK, MessageBoxImage.Information);
 
         private static void ShowWarning(string message) =>
             MessageBox.Show(message, "NewStart", MessageBoxButton.OK, MessageBoxImage.Warning);

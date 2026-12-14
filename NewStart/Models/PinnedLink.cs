@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows.Media.Imaging;
@@ -20,6 +20,12 @@ namespace NewStart.Models
         public required string  Name   { get; init; }
         public required string  Target { get; init; }
         public required PinKind Kind   { get; init; }
+
+        /// <summary>
+        /// Shown because it is in a live folder on disk, not because it was pinned: it cannot be
+        /// dragged, unpinned or resized, and it does not count as pinned anywhere else.
+        /// </summary>
+        public bool InMirror { get; init; }
 
         public bool IsPath => Kind is PinKind.File or PinKind.Directory;
 

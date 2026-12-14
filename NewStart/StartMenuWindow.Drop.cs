@@ -17,9 +17,23 @@ namespace NewStart
     /// </summary>
     public partial class StartMenuWindow
     {
+        /// <summary>
+        /// Whether the drag being held over the menu can be pinned, worked out once per drag.
+        /// DragOver fires on every mouse move, and answering it meant asking the disk about every
+        /// dragged path each time — on an offline share, a stall of the menu per move.
+        /// </summary>
+        private object? _dragProbeData;
+        private bool    _dragProbeUsable;
+
         private void Window_DragOver(object sender, DragEventArgs e)
         {
-            e.Effects = DroppedTargets(e.Data).Count > 0 ? DragDropEffects.Link : DragDropEffects.None;
+            if (!ReferenceEquals(_dragProbeData, e.Data))
+            {
+                _dragProbeData   = e.Data;
+                _dragProbeUsable = CouldPin(e.Data);
+            }
+
+            e.Effects = _dragProbeUsable ? DragDropEffects.Link : DragDropEffects.None;
 
             // Pinned is where it will go, so that is what to show while it is held over the menu.
             if (e.Effects != DragDropEffects.None && _view != View.Pinned && !_transitioning && !IsCompact)
@@ -28,8 +42,31 @@ namespace NewStart
             e.Handled = true;
         }
 
+        /// <summary>
+        /// A cheap look at what is being dragged: file paths or a web address, without touching
+        /// the disk. The drop itself still checks each path exists before pinning it.
+        /// </summary>
+        private static bool CouldPin(IDataObject data)
+        {
+            try
+            {
+                if (data.GetDataPresent(DataFormats.FileDrop))
+                    return data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 };
+
+                return data.GetDataPresent(DataFormats.UnicodeText) &&
+                       data.GetData(DataFormats.UnicodeText) is string text &&
+                       Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) &&
+                       (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private void Window_Drop(object sender, DragEventArgs e)
         {
+            _dragProbeData = null;
             var targets = DroppedTargets(e.Data);
             e.Handled = true;
             if (targets.Count == 0) return;

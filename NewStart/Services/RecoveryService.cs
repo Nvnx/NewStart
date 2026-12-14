@@ -29,9 +29,7 @@ namespace NewStart.Services
         /// </summary>
         public static readonly TimeSpan HealthyAfter = TimeSpan.FromSeconds(30);
 
-        private static string StatePath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "NewStart", "run-state.txt");
+        private static string StatePath => Path.Combine(DataLocation.Directory, "run-state.txt");
 
         /// <summary>
         /// Opens a run and says whether it should stay out of the way. Called before the hooks go

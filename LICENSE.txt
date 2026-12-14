@@ -1,0 +1,52 @@
+NewStart
+Copyright (c) 2026 Nvnx. All rights reserved.
+
+This is not open-source software. NewStart, including its source code, executables,
+installer, icons and documentation (together, "the Software"), is owned by Nvnx and
+protected by copyright law. The Software is licensed, not sold.
+
+1. What you may do
+
+   You may download, install and use the Software free of charge, for personal or
+   commercial purposes, on any number of computers that you own or control.
+
+2. What you may not do
+
+   Unless Nvnx gives you written permission, you may not:
+
+   a. copy, modify, translate, adapt or create derivative works of the Software or any
+      part of its source code;
+   b. redistribute, publish, sell, rent, lease, sublicense or otherwise make the
+      Software available to anyone else, whether in its original or a modified form,
+      including by re-hosting the installer or executables. Point people to the
+      official download at https://github.com/Nvnx/NewStart/releases instead;
+   c. reverse engineer, decompile or disassemble the Software, except to the extent the
+      law where you live expressly allows this despite this restriction;
+   d. remove or alter any copyright notice, this license, or the Software's name or
+      branding.
+
+   Being able to read the source code in a public repository does not grant any of the
+   rights above.
+
+3. Updates and bug reports
+
+   The Software can contact GitHub to check for and download updates, and can send bug
+   reports to nvnx.dev when you choose to send one. Automatic update checks can be
+   turned off in Settings. Nothing is sent in a bug report until you press Send.
+
+4. No warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE AND NON-INFRINGEMENT.
+
+5. Limitation of liability
+
+   IN NO EVENT SHALL NVNX BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+   AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
+   THE SOFTWARE OR THE USE OF OR OTHER DEALINGS IN THE SOFTWARE.
+
+6. Termination
+
+   This license ends automatically if you break any of its terms. When it ends you must
+   stop using the Software and delete every copy you have.

@@ -77,6 +77,9 @@ namespace NewStart
         private readonly AppIndexService     _index;
         private readonly RecentFilesService  _recent = new();
         private readonly WindowsSearchService _fileSearch = new();
+
+        /// <summary>File names under the user's folders, in memory, for results on the keystroke.</summary>
+        private readonly FileNameIndex _fileIndex = new();
         private readonly LaunchService       _launcher;
         private readonly SettingsService     _settingsService;
         private readonly ThemeService        _theme;
@@ -155,6 +158,10 @@ namespace NewStart
 
             _index.Changed           += OnIndexChanged;
             _settingsService.Changed += OnSettingsChanged;
+
+            // Not straight away: start-up has the app index, icons and hooks to see to first.
+            _fileIndex.SetEnabled(Settings.IndexFileNames, TimeSpan.FromSeconds(20));
+            Closed += (_, _) => _fileIndex.Dispose();
             _theme.Changed += (_, _) => Dispatcher.InvokeAsync(ApplyWindowComposition);
 
             // The shell can take the foreground back moments after we open — most visibly when the
@@ -1034,6 +1041,7 @@ namespace NewStart
             // window being shown again — the tiles are measured and arranged correctly but never
             // painted. Building here costs nothing visually because the root is still at zero
             // opacity until the fade below.
+            RefreshLiveFolders();
             EnsurePinnedBuilt();
             UpdateLayout();
             FitHeightToContent();
@@ -1496,6 +1504,10 @@ namespace NewStart
                 _allAppsFlyout?.SetApps(_index.Apps, ShowsRecentlyAdded ? _index.RecentlyAdded : Array.Empty<AppEntry>());
                 _allAppsPrepared = false;   // new tiles to build for the new index
                 _pinnedDirty = true;
+
+                // Against a fresh index, which is the one that knows what is still installed.
+                if (LaunchTallies.Tidy(Settings, id => _index.FindById(id) is not null, _index.Apps.Count, DateTime.Now))
+                    _settingsService.SaveDeferred();
                 if (IsMenuOpen) EnsurePinnedBuilt();
                 LoadingText.Visibility = Visibility.Collapsed;
 
@@ -1512,6 +1524,8 @@ namespace NewStart
         /// </summary>
         private void OnSettingsChanged(object? sender, EventArgs e)
         {
+            _fileIndex.SetEnabled(Settings.IndexFileNames, TimeSpan.FromSeconds(1));
+
             _pinnedDirty = true;
             if (IsMenuOpen && _view == View.Pinned) EnsurePinnedBuilt();
 
@@ -1849,6 +1863,20 @@ namespace NewStart
                     continue;
                 }
 
+                if (pin is { Kind: PinKind.Directory, OpenInStart: true } && !string.IsNullOrWhiteSpace(pin.Path))
+                {
+                    var live = new LiveFolder
+                    {
+                        Path = pin.Path,
+                        Name = string.IsNullOrWhiteSpace(pin.Name) ? LiveFolder.LabelFor(pin.Path) : pin.Name,
+                    };
+                    live.Refresh();
+
+                    wrap.Children.Add(BuildLiveFolderTile(live));
+                    tilesAdded++;
+                    continue;
+                }
+
                 if (pin.IsLink)
                 {
                     // Shown whether or not the target is there right now: a file on a drive that
@@ -1875,6 +1903,236 @@ namespace NewStart
             UpdateEmptyState(panel);
 
             return container;
+        }
+
+        // ── Live folders ─────────────────────────────────────────────────────
+
+        private static LiveFolder NewLiveFolder(string path, string? name = null)
+        {
+            var live = new LiveFolder
+            {
+                Path = path,
+                Name = string.IsNullOrWhiteSpace(name) ? LiveFolder.LabelFor(path) : name,
+            };
+            live.Refresh();
+            return live;
+        }
+
+        /// <summary>A folder on disk as a folder tile: the first four things in it, opening to show the rest.</summary>
+        private Button BuildLiveFolderTile(LiveFolder live)
+        {
+            var tile = CreateTile(live, _ => BuildLiveFolderPreview(live), live.Name, live.Path);
+
+            tile.Click += (_, _) => OpenLiveFolder(tile);
+            tile.ContextMenuOpening += (_, e) => OpenLazyMenu(tile, e, () => BuildLiveFolderMenu(tile, live));
+
+            return tile;
+        }
+
+        /// <summary>The same rounded square as an app folder's, with a folder glyph while it has nothing in it.</summary>
+        private UIElement BuildLiveFolderPreview(LiveFolder live)
+        {
+            UIElement content;
+
+            if (live.Items.Count == 0)
+            {
+                content = new TextBlock
+                {
+                    Style               = (Style)FindResource("GlyphStyle"),
+                    Text                = Glyph.Folder,
+                    FontSize            = 16,
+                    Opacity             = live.Found ? 1 : 0.5,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment   = VerticalAlignment.Center,
+                };
+            }
+            else
+            {
+                var cells = new System.Windows.Controls.Primitives.UniformGrid { Rows = 2, Columns = 2 };
+                foreach (var item in live.Items.Take(4))
+                {
+                    var icon = LinkIcon(item, 12);
+                    if (icon is FrameworkElement element) element.Margin = new Thickness(1.5);
+                    cells.Children.Add(icon);
+                }
+                content = cells;
+            }
+
+            return new Border
+            {
+                Width               = 36,
+                Height              = 36,
+                Padding             = new Thickness(3),
+                CornerRadius        = new CornerRadius(7),
+                Background          = (Brush)FindResource("SubtleFillBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment   = VerticalAlignment.Center,
+                Child               = content,
+            };
+        }
+
+        /// <summary>Re-renders a live folder's tile in place after its contents or its name changed.</summary>
+        private void RefreshLiveFolderTile(Button tile)
+        {
+            if (tile.Tag is not LiveFolder live || tile.Content is not StackPanel stack) return;
+
+            // Out and in, as for an app folder: a panel will not take a child into a slot still held.
+            stack.Children.RemoveAt(0);
+            stack.Children.Insert(0, BuildLiveFolderPreview(live));
+            if (stack.Children[1] is TextBlock label) label.Text = live.Name;
+        }
+
+        /// <summary>
+        /// Reads every live folder on the grid again as the menu opens, and redraws the tiles of
+        /// those whose contents changed: one directory listing a live folder.
+        /// </summary>
+        private void RefreshLiveFolders()
+        {
+            if (_pinnedDirty) return;
+
+            foreach (var tile in _groupPanels.SelectMany(p => p.Wrap.Children.OfType<Button>()))
+                if (tile.Tag is LiveFolder live && live.Refresh()) RefreshLiveFolderTile(tile);
+        }
+
+        private void OpenLiveFolder(Button tile)
+        {
+            if (tile.Tag is not LiveFolder live) return;
+
+            LogService.Try($"Opening {Describe(tile)}", () =>
+            {
+                if (live.Refresh()) RefreshLiveFolderTile(tile);
+
+                _openFolderTile = tile;
+
+                FolderNameBox.Text          = live.Name;
+                FolderPopup.PlacementTarget = tile;
+
+                FillLiveFolderPopup(live);
+                FolderPopup.IsOpen = true;
+            });
+        }
+
+        private void FillLiveFolderPopup(LiveFolder live)
+        {
+            FolderItems.Children.Clear();
+
+            if (live.Items.Count == 0)
+            {
+                // In a tile's place, so the popup keeps its shape and says why it is empty.
+                var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0.6 };
+                stack.Children.Add(new TextBlock
+                {
+                    Style               = (Style)FindResource("GlyphStyle"),
+                    Text                = Glyph.Folder,
+                    FontSize            = 22,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin              = new Thickness(0, 14, 0, 0),
+                });
+                stack.Children.Add(TileLabel(live.Found ? "Empty" : "Not found"));
+                FolderItems.Children.Add(stack);
+                return;
+            }
+
+            foreach (var item in live.Items)
+            {
+                var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                stack.Children.Add(LinkIcon(item, 32));
+                stack.Children.Add(TileLabel(item.Name));
+
+                var member = new Button
+                {
+                    Style   = (Style)FindResource("AppTileStyle"),
+                    ToolTip = item.Target,
+                    Tag     = item,
+                    Content = stack,
+                };
+
+                member.Click += (_, _) => { FolderPopup.IsOpen = false; Launch(item); };
+
+                var menu = new ContextMenu();
+                menu.Items.Add(MenuItemFor("Open", () => { FolderPopup.IsOpen = false; Launch(item); }, Glyph.Open));
+                menu.Items.Add(MenuItemFor("Open file location", () =>
+                {
+                    FolderPopup.IsOpen = false;
+                    _launcher.OpenFileLocation(item.Target);
+                }, Glyph.Folder));
+                GuardDeactivation(menu);
+                member.ContextMenu = menu;
+
+                FolderItems.Children.Add(member);
+            }
+        }
+
+        private ContextMenu BuildLiveFolderMenu(Button tile, LiveFolder live)
+        {
+            var menu = new ContextMenu();
+
+            menu.Items.Add(MenuItemFor("Open folder", () => OpenLiveFolder(tile), Glyph.Folder));
+            menu.Items.Add(MenuItemFor("Open in File Explorer", () => _launcher.LaunchPath(live.Path), Glyph.Open));
+            menu.Items.Add(MenuItemFor("Rename", () =>
+            {
+                OpenLiveFolder(tile);
+                Dispatcher.InvokeAsync(() =>
+                {
+                    FolderNameBox.Focus();
+                    FolderNameBox.SelectAll();
+                }, DispatcherPriority.Input);
+            }, Glyph.Rename));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuItemFor("Open in File Explorer when clicked", () =>
+                SwapTile(tile, BuildLinkTile(new PinnedLink { Name = live.Name, Target = live.Path, Kind = PinKind.Directory }))));
+            menu.Items.Add(MenuItemFor("Unpin from Start", () =>
+            {
+                FolderPopup.IsOpen = false;
+                UnpinTile(tile);
+            }, Glyph.Unpin));
+
+            GuardDeactivation(menu);
+            return menu;
+        }
+
+        /// <summary>Puts <paramref name="replacement"/> in the slot <paramref name="tile"/> holds, and saves.</summary>
+        private void SwapTile(Button tile, Button replacement)
+        {
+            var panel = PanelOf(tile);
+            if (panel is null) return;
+
+            if (ReferenceEquals(_openFolderTile, tile)) FolderPopup.IsOpen = false;
+
+            int at = panel.Wrap.Children.IndexOf(tile);
+            panel.Wrap.Children.RemoveAt(at);
+            panel.Wrap.Children.Insert(at, replacement);
+            SaveGroups();
+        }
+
+        /// <summary>Picks a folder and pins it to open in Start. One already pinned that way is left as it is.</summary>
+        private void PinLiveFolderFromDialog()
+        {
+            _deactivateGuard++;
+            string? picked = null;
+
+            try
+            {
+                var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Pin a folder to open in Start" };
+                if (dialog.ShowDialog(this) == true) picked = dialog.FolderName;
+            }
+            finally { ReleaseDeactivationGuard(dismissIfFocusLost: false); }
+
+            if (string.IsNullOrEmpty(picked)) return;
+
+            EnsurePinnedBuilt();
+            if (_groupPanels.Count == 0) return;
+
+            bool already = _groupPanels.SelectMany(p => p.Wrap.Children.OfType<Button>())
+                .Any(t => t.Tag is LiveFolder live && string.Equals(live.Path, picked, StringComparison.OrdinalIgnoreCase));
+            if (already) return;
+
+            _groupPanels[0].Wrap.Children.Add(BuildLiveFolderTile(NewLiveFolder(picked)));
+            UpdateEmptyStates();
+            SaveGroups();
+            LogService.Info($"Pinned {picked} to open in Start.");
+
+            if (!IsCompact) ShowView(View.Pinned, animate: true);
         }
 
         private AppFolder ResolveFolder(PinnedApp pin)
@@ -1946,6 +2204,7 @@ namespace NewStart
             AppEntry app     => BuildAppTile(app, span),
             PinnedLink link  => BuildLinkTile(link, span),
             AppFolder folder => BuildFolderTile(folder),
+            LiveFolder live  => BuildLiveFolderTile(live),
             _                => null,
         };
 
@@ -2296,6 +2555,7 @@ namespace NewStart
             else if (e.Key == Key.Escape)
             {
                 if (_openFolderTile?.Tag is AppFolder folder) FolderNameBox.Text = folder.Name;
+                if (_openFolderTile?.Tag is LiveFolder live)  FolderNameBox.Text = live.Name;
                 FolderPopup.IsOpen = false;
                 e.Handled = true;
             }
@@ -2303,6 +2563,18 @@ namespace NewStart
 
         private void CommitFolderName()
         {
+            if (_openFolderTile?.Tag is LiveFolder live)
+            {
+                string typed = FolderNameBox.Text.Trim();
+                if (typed.Length == 0) typed = LiveFolder.LabelFor(live.Path);
+                if (typed == live.Name) return;
+
+                live.Name = typed;
+                RefreshLiveFolderTile(_openFolderTile);
+                SaveGroups();
+                return;
+            }
+
             if (_openFolderTile?.Tag is not AppFolder folder) return;
 
             string name = FolderNameBox.Text.Trim();
@@ -2336,6 +2608,7 @@ namespace NewStart
             menu.Items.Add(MenuItemFor("Pin a website…",   OpenWebPin,                       ""));
             menu.Items.Add(MenuItemFor("Pin a file…",      () => PinFromDialog(folder: false), ""));
             menu.Items.Add(MenuItemFor("Pin a folder…",    () => PinFromDialog(folder: true),  ""));
+            menu.Items.Add(MenuItemFor("Pin a folder to open in Start…", PinLiveFolderFromDialog, Glyph.Folder));
 
             GuardDeactivation(menu);
 
@@ -2524,6 +2797,7 @@ namespace NewStart
             AppEntry app     => $"app '{app.Name}' ({app.Id})",
             AppFolder folder => $"folder '{folder.Name}' ({folder.Apps.Count} apps)",
             PinnedLink link  => $"{link.Kind.ToString().ToLowerInvariant()} '{link.Name}' ({link.Target})",
+            LiveFolder live  => $"live folder '{live.Name}' ({live.Path}, {live.Items.Count} items)",
             _                => "unknown tile",
         };
 
@@ -2675,6 +2949,17 @@ namespace NewStart
                             var linkPin = ToPin(link, i);
                             linkPin.Size = TileGrid.GetSpan(tile);
                             panel.Data.Apps.Add(linkPin);
+                            break;
+
+                        case Button { Tag: LiveFolder live }:
+                            panel.Data.Apps.Add(new PinnedApp
+                            {
+                                Kind        = PinKind.Directory,
+                                Name        = live.Name,
+                                Path        = live.Path,
+                                Order       = i,
+                                OpenInStart = true,
+                            });
                             break;
 
                         case Button { Tag: AppFolder folder }:
@@ -3413,6 +3698,18 @@ namespace NewStart
                 foreach (var setting in SystemSettingsCatalog.Search(query.Term, settings))
                     results.Add(setting);
 
+            // Files and folders by name, from memory; the Windows Search index only adds to these.
+            if (_fileIndex.IsReady && (query.Includes(SearchScope.Files) || query.Includes(SearchScope.Folders)))
+            {
+                bool? folders = query.Scope switch
+                {
+                    SearchScope.Folders => true,
+                    SearchScope.Files   => false,
+                    _                   => null,
+                };
+                results.AddRange(_fileIndex.Search(query.Term, folders is null ? 5 : 30, folders));
+            }
+
             _localResultCount = results.Count;
             MarkPinned(results);
 
@@ -4000,6 +4297,9 @@ namespace NewStart
             menu.Items.Add(new Separator());
             menu.Items.Add(MenuItemFor("Unpin from Start", () => UnpinTile(tile), Glyph.Unpin));
             menu.Items.Add(SizeMenu(tile));
+
+            if (link.Kind == PinKind.Directory)
+                menu.Items.Add(MenuItemFor("Show contents in Start", () => SwapTile(tile, BuildLiveFolderTile(NewLiveFolder(link.Target, link.Name))), Glyph.Folder));
 
             if (link.IsPath)
                 menu.Items.Add(MenuItemFor("Open file location", () => _launcher.OpenFileLocation(link.Target), Glyph.Folder));

@@ -43,7 +43,7 @@ namespace NewStart.Models
         /// </summary>
         public string Hotkey { get; set; } = string.Empty;
 
-        /// <summary>Write a log of errors and hook activity to %APPDATA%\NewStart\logs.</summary>
+        /// <summary>Write a log of errors and hook activity to the logs folder beside the settings.</summary>
         public bool VerboseLogging { get; set; }
 
         /// <summary>"Windows11" (centred over the taskbar) or "Windows10" (pinned to the corner).</summary>
@@ -57,6 +57,9 @@ namespace NewStart.Models
         public string AccentColor     { get; set; } = "#0078D4";
 
         public bool StartWithWindows { get; set; }
+
+        /// <summary>Look for a newer release on GitHub shortly after start-up and once a day.</summary>
+        public bool CheckForUpdates { get; set; } = true;
 
         /// <summary>Show the "Recommended" strip of recently opened files.</summary>
         public bool ShowRecommended  { get; set; } = true;
@@ -119,6 +122,12 @@ namespace NewStart.Models
         /// <summary>Offer a "search the web" result when nothing local matches well.</summary>
         public bool SearchWeb { get; set; } = true;
 
+        /// <summary>
+        /// Keep the names of the files in the user's own folders in memory, so they show in search
+        /// as the name is typed. Names only, never written anywhere.
+        /// </summary>
+        public bool IndexFileNames { get; set; } = true;
+
         /// <summary>Which engine that result opens.</summary>
         public SearchEngine SearchEngine { get; set; } = SearchEngines.Default;
 
@@ -131,6 +140,13 @@ namespace NewStart.Models
 
         /// <summary>Launch tallies keyed by app id, used to rank search results.</summary>
         public Dictionary<string, int> LaunchCounts { get; set; } = new();
+
+        /// <summary>
+        /// When <see cref="LaunchCounts"/> were last tidied: halved, so apps used a lot long ago
+        /// fade behind the ones used now, and cleared of apps no longer installed. Null until the
+        /// first tidy-up is due to be counted from.
+        /// </summary>
+        public DateTime? LaunchCountsTidiedOn { get; set; }
 
         /// <summary>Legacy flat pin list; migrated into <see cref="PinnedGroups"/> on first run.</summary>
         public List<PinnedApp>   PinnedApps   { get; set; } = new();

@@ -25,3 +25,6 @@ packages/
 .env.*
 *.pfx
 *.snk
+
+## Release downloads (build.ps1)
+dist/

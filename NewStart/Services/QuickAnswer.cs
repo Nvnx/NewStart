@@ -75,11 +75,11 @@ namespace NewStart.Services
 
             private double Product()
             {
-                double value = Power();
+                double value = Unary();
                 while (_i < _s.Length && (_s[_i] is '*' or '/' or '%' or 'x'))
                 {
                     char op = _s[_i++];
-                    double right = Power();
+                    double right = Unary();
                     value = op switch { '/' => value / right, '%' => value % right, _ => value * right };
                 }
                 return value;
@@ -87,20 +87,22 @@ namespace NewStart.Services
 
             private double Power()
             {
-                double value = Unary();
+                double value = Atom();
                 if (_i < _s.Length && _s[_i] == '^')
                 {
                     _i++;
-                    value = Math.Pow(value, Power());   // right to left: 2^3^2 is 2^9
+                    // Right to left (2^3^2 is 2^9), and the exponent may carry a sign (2^-1).
+                    value = Math.Pow(value, Unary());
                 }
                 return value;
             }
 
             private double Unary()
             {
+                // Above the power, so -2^2 is -(2^2) = -4, as it is written on paper.
                 if (_i < _s.Length && _s[_i] == '-') { _i++; return -Unary(); }
                 if (_i < _s.Length && _s[_i] == '+') { _i++; return Unary(); }
-                return Atom();
+                return Power();
             }
 
             // Belt to MaxLength's braces: a recursion bound that holds whatever the input length.
@@ -153,7 +155,17 @@ namespace NewStart.Services
                 while (_i < _s.Length && (char.IsDigit(_s[_i]) || _s[_i] is '.' or ',')) _i++;
                 if (from == _i) throw new FormatException();
 
-                return double.Parse(_s[from.._i].Replace(",", string.Empty), CultureInfo.InvariantCulture);
+                return double.Parse(Number(_s[from.._i]), CultureInfo.InvariantCulture);
+            }
+
+            /// <summary>
+            /// Where the comma is the decimal mark (German, French, ...) "1,5" means one and a half,
+            /// not fifteen; elsewhere it groups thousands. A point is a decimal mark everywhere.
+            /// </summary>
+            public static string Number(string token)
+            {
+                bool decimalComma = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator == ",";
+                return decimalComma ? token.Replace(',', '.') : token.Replace(",", string.Empty);
             }
         }
 
@@ -220,7 +232,7 @@ namespace NewStart.Services
             var m = ConversionPattern.Match(text);
             if (!m.Success) return null;
 
-            if (!double.TryParse(m.Groups["n"].Value.Replace(",", string.Empty), NumberStyles.Float,
+            if (!double.TryParse(Parser.Number(m.Groups["n"].Value), NumberStyles.Float,
                                  CultureInfo.InvariantCulture, out double amount)) return null;
 
             var from = Find(m.Groups["from"].Value);

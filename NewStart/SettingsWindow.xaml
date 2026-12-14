@@ -718,6 +718,12 @@
                         <CheckBox x:Name="SearchWebCheck" Style="{StaticResource ToggleSwitchStyle}"/>
                     </ctl:SettingsCard>
 
+                    <ctl:SettingsCard Glyph="&#xE8B7;"
+                                      Header="Instant file search"
+                                      Description="Keeps the names of files in Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive in memory, so they show as you type. Names only; nothing is saved.">
+                        <CheckBox x:Name="IndexFileNamesCheck" Style="{StaticResource ToggleSwitchStyle}"/>
+                    </ctl:SettingsCard>
+
                     <ctl:SettingsCard x:Name="EngineCard"
                                       Glyph="&#xE721;"
                                       Header="Search engine"
@@ -817,6 +823,23 @@
                             <Button Style="{StaticResource ActionButtonStyle}" Content="Show in folder"
                                     Margin="8,0,0,0" Click="ShowLogFolder_Click"/>
                         </StackPanel>
+                    </ctl:SettingsCard>
+
+                    <ctl:SettingsCard Glyph="&#xE895;"
+                                      Header="Check for updates automatically"
+                                      Description="Looks for a new release on GitHub shortly after NewStart starts and once a day. Nothing is installed without asking.">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource ActionButtonStyle}" Content="Check now"
+                                    Margin="0,0,12,0" Click="CheckUpdates_Click"/>
+                            <CheckBox x:Name="CheckForUpdatesCheck" Style="{StaticResource ToggleSwitchStyle}"
+                                      VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </ctl:SettingsCard>
+
+                    <ctl:SettingsCard Glyph="&#xEBE8;"
+                                      Header="Report a bug"
+                                      Description="Sends a note and NewStart's log to the developer. Nothing is sent until you press Send.">
+                        <Button Style="{StaticResource ActionButtonStyle}" Content="Report…" Click="ReportBug_Click"/>
                     </ctl:SettingsCard>
 
                     <ctl:SettingsCard Glyph="&#xE72C;"

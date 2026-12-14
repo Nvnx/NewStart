@@ -69,13 +69,17 @@ namespace NewStart.Interop
             var items = new List<Item>();
             if (string.IsNullOrWhiteSpace(appId)) return items;
 
+            // Released by hand rather than left to the finaliser: this runs each time a jump list
+            // is opened, and every call left the list and its array alive on the shell thread.
+            object? lists = null, found = null;
+
             try
             {
-                var lists = (IApplicationDocumentLists)new ApplicationDocumentLists();
-                lists.SetAppID(appId);
+                lists = new ApplicationDocumentLists();
+                ((IApplicationDocumentLists)lists).SetAppID(appId);
 
                 // Asked for more than shown: some entries are links or are gone, and are skipped.
-                if (lists.GetList(kind, (uint)(count * 2), IID_IObjectArray, out object found) != 0 ||
+                if (((IApplicationDocumentLists)lists).GetList(kind, (uint)(count * 2), IID_IObjectArray, out found) != 0 ||
                     found is not IObjectArray array)
                     return items;
 
@@ -84,7 +88,12 @@ namespace NewStart.Interop
 
                 for (uint i = 0; i < total && items.Count < count; i++)
                 {
-                    if (array.GetAt(i, IID_IShellItem, out object entry) != 0 || entry is not IShellItem item) continue;
+                    if (array.GetAt(i, IID_IShellItem, out object entry) != 0) continue;
+                    if (entry is not IShellItem item)
+                    {
+                        if (entry is not null && Marshal.IsComObject(entry)) Marshal.ReleaseComObject(entry);
+                        continue;
+                    }
 
                     try
                     {
@@ -108,6 +117,11 @@ namespace NewStart.Interop
             catch (Exception ex)
             {
                 LogService.Debug($"Jump list for {appId}: {ex.Message}");
+            }
+            finally
+            {
+                if (found is not null && Marshal.IsComObject(found)) Marshal.ReleaseComObject(found);
+                if (lists is not null && Marshal.IsComObject(lists)) Marshal.ReleaseComObject(lists);
             }
 
             return items;

@@ -46,10 +46,12 @@ namespace NewStart.Services
         {
             try
             {
-                if (Directory.Exists(SettingsService.DataDirectory)) return false;
+                // The old name only ever lived under %APPDATA%, so that is where it moves to; a
+                // portable copy picks it up from there like any other settings it finds.
+                if (Directory.Exists(DataLocation.AppDataDirectory)) return false;
                 if (!Directory.Exists(OldDirectory))                 return false;
 
-                Directory.Move(OldDirectory, SettingsService.DataDirectory);
+                Directory.Move(OldDirectory, DataLocation.AppDataDirectory);
                 return true;
             }
             catch { return false; }

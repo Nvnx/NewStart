@@ -4,7 +4,60 @@ A Start menu replacement for Windows 11, in the spirit of Start11. It claims the
 optionally the taskbar Start button), and puts up its own menu: pinned tiles, a full all-apps list,
 and search across apps, Settings pages and indexed files.
 
-## Running it
+## Installing
+
+Download from the [releases page](https://github.com/Nvnx/NewStart/releases/latest):
+
+- **`NewStart-Setup.exe`** installs for the current user into `%LOCALAPPDATA%\Programs\NewStart`,
+  with a Start Menu entry and (ticked by default) "Start NewStart when I sign in". No admin rights
+  needed. Uninstall from Settings → Apps; it closes NewStart properly first, so the built-in Start
+  menu is handed back.
+- **`NewStart.exe`** is the same program as a single portable file. Put it where it will live and
+  run it. It keeps its settings in a `NewStart data` folder beside itself, so the two travel
+  together; see [Where settings live](#where-settings-live).
+
+Needs Windows 10 version 2004 or later (built for Windows 11). Nothing else needs installing.
+
+## Updates
+
+NewStart looks for a newer [release](https://github.com/Nvnx/NewStart/releases) 30 seconds after it
+starts and once a day after that, and shows a notification when there is one. Nothing is installed
+without your say-so. Turn off Settings → Maintenance → **Check for updates automatically** and it
+only contacts GitHub when you ask. **Check for updates** is in the tray menu and on that same
+Settings row.
+
+- An installed copy downloads the new `NewStart-Setup.exe` and runs it silently. The setup asks the
+  running copy to exit, installs, and starts the new version.
+- The portable `NewStart.exe` downloads the new exe, swaps it in over itself and restarts.
+- A build run from source opens the release page instead.
+
+A download is only used if it comes from this repository's release downloads, is a Windows program,
+and matches the SHA-256 checksum GitHub publishes for that file. `NEWSTART_RELEASE_API` points the
+check at another address, for testing.
+
+## Releasing
+
+1. Bump `<Version>` in `NewStart/NewStart.csproj` and get that onto `main`.
+2. Tag that commit `v<version>` (for example `v1.0.1`) and push the tag.
+
+Pushing the tag is the only thing that starts `.github/workflows/release.yml`; branch pushes and
+pull requests build nothing. It refuses a tag that is not `vX.Y.Z`, does not match `<Version>`, or
+is not on `main`; then it builds, runs the tests, runs `build.ps1` and creates the release as a
+draft with `NewStart.exe` and `NewStart-Setup.exe` attached, publishing it only once both are up.
+Any failure along the way leaves no release (at most a draft, which the updater ignores).
+
+`.\build.ps1` still builds the same two files locally into `dist\` (needs the .NET 8 SDK and Inno
+Setup 6: `winget install JRSoftware.InnoSetup`), for trying a build before tagging it.
+
+The releases have to stay publicly readable for the update check to work. It asks GitHub without
+signing in.
+
+## License
+
+NewStart is free to use but is not open source. See [LICENSE.txt](LICENSE.txt): you may install
+and use it, but not redistribute, modify or reverse-engineer it.
+
+## Running it from source
 
 `dotnet build` only compiles. To run from source:
 
@@ -21,6 +74,17 @@ and Exit. Pass `--show` if you want the menu up immediately.
 Only one copy runs at a time; launching a second one says so and leaves. The tray's Restart waits
 for the outgoing copy to exit before the new one claims the Windows key.
 
+### Tests
+
+```bash
+dotnet test NewStart.sln -c Release
+```
+
+`NewStart.Tests` covers search (sums and conversions, scope prefixes, app ranking, the file name
+index), pins (saving, loading, older and damaged files) and settings (loading, backup and restore,
+profiles, where the data folder goes). Release, so it builds beside a Debug copy that is running
+and holding its exe.
+
 ## Building the .exe
 
 ```bash
@@ -28,7 +92,7 @@ dotnet publish NewStart -p:PublishProfile=win-x64
 ```
 
 That produces one self-contained `NewStart.exe` in `NewStart/bin/publish/` — around
-75 MB, with the .NET runtime inside it, so the machine it runs on needs nothing installed. Trimming
+95 MB, with the .NET runtime inside it, so the machine it runs on needs nothing installed. Trimming
 is deliberately off: WPF resolves types by name out of compiled XAML, which a trimmer cannot see.
 
 Put the .exe wherever it is going to live before switching on "Start with Windows" — the registry
@@ -69,6 +133,21 @@ boot. Four things stop that:
 
 The safe-mode count clears itself once a run survives 30 seconds, so a fault you have since fixed
 does not leave the app permanently declawed.
+
+### Bug reports
+
+**Report a bug** is in the tray menu and in Settings → Maintenance. It opens a small window with an
+optional note and an optional email for a reply, so **Send report** works with nothing typed.
+Nothing is sent until you press it.
+
+The report goes to `https://nvnx.dev/api/bug-report` and contains your note and email, NewStart's
+version and build type, the Windows version, each monitor's size and position, whether the hooks
+are installed, a few layout settings, and the end of `newstart.log`. Your profile folder, account
+name and PC name are replaced with `<profile>`, `<user>` and `<computer>` before it leaves.
+If sending fails the window says why and keeps what you typed.
+
+To try it against a fake server, set `NEWSTART_BUG_API` to its address. It should answer `201`
+with `{"ok": true}`, or an error status with `{"ok": false, "error": "text to show"}`.
 
 ### Command line
 
@@ -244,6 +323,13 @@ Apps and Settings pages resolve from memory on every keystroke, so results are o
 keystroke finishes. The Windows Search index is queried on a 180 ms debounce and merged in
 underneath, guarded by a generation counter so a slow query cannot overwrite newer results.
 
+Files and folders by name come from memory too — `Services/FileNameIndex.cs`. Twenty seconds after
+start-up a below-normal thread lists Desktop, Documents, Downloads, Pictures, Music, Videos and
+OneDrive (hidden and dot folders, `node_modules` and links left out; at most 250,000 names), and
+watchers keep it current: a new or deleted file shows in the next keystroke, and a quiet rebuild
+follows 20 seconds after things settle, at most every two minutes. Only names are held, and nothing
+is written to disk. Settings → Search → **Instant file search** turns it off.
+
 ### Theming — `Services/ThemeService.cs`
 
 Every theme brush lives in the application resources under a fixed key and is swapped wholesale;
@@ -253,9 +339,21 @@ changing its accent colour.
 
 ## Settings
 
-Stored at `%APPDATA%\NewStart\settings.json`, written atomically. Bookkeeping writes (launch
+Stored in `settings.json` in the data folder (below), written atomically. Bookkeeping writes (launch
 tallies, pin reorders) are coalesced into one disk hit a second later so nothing user-visible waits
 on I/O.
+
+### Where settings live
+
+Settings, profiles, the log and the rest live in one folder:
+
+- **Portable `NewStart.exe`**: `NewStart data` beside the exe, when that folder can be written to.
+  The first time, it starts from whatever is in `%APPDATA%\NewStart` (copied, not moved). On a
+  read-only folder it falls back to `%APPDATA%\NewStart`.
+- **Installed copy, or a build from source**: `%APPDATA%\NewStart`. The installed copy lives in a
+  writable folder too, but moving its data there would look like every pin vanishing.
+
+The log's first lines say which folder is in use.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -267,6 +365,7 @@ on I/O.
 | `UseSystemAccent` | `true` | Otherwise `AccentColor` is used |
 | `ShowRecommended` | `true` | Recent files, topped up with frequently launched apps |
 | `SearchWeb` | `true` | Offer a web search row |
+| `IndexFileNames` | `true` | Keep file names in memory for instant file results |
 | `SearchEngine` | `Google` | `Google` / `Bing` / `DuckDuckGo` / `Brave` / `Ecosia` / `Custom` |
 | `SearchEngineUrl` | empty | Address behind `Custom`, with `{q}` where the term goes |
 | `PinnedColumns` | `5` | Tiles per row |

@@ -11,17 +11,28 @@ namespace NewStart.Services
 {
     public sealed class SettingsService : IDisposable
     {
-        /// <summary>%APPDATA%\NewStart — settings, logs and the app's other bookkeeping.</summary>
-        public static readonly string DataDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NewStart");
+        /// <summary>
+        /// Settings, logs and the app's other bookkeeping: beside the exe for a portable copy that
+        /// can write there, %APPDATA%\NewStart otherwise. See <see cref="DataLocation"/>.
+        /// </summary>
+        public static string DataDirectory => DataLocation.Directory;
 
         /// <summary>Where Windows keeps per-user startup entries, and what ours is called there.</summary>
         public const string RunKeyPath   = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
         public const string RunValueName = "NewStart";
 
-        private static readonly string SettingsDir = DataDirectory;
+        private readonly string SettingsDir;
+        private readonly string SettingsPath;
 
-        private static readonly string SettingsPath = Path.Combine(SettingsDir, "settings.json");
+        public SettingsService() : this(DataDirectory) { }
+
+        /// <summary>Settings kept in <paramref name="directory"/>; the tests use a folder of their own.</summary>
+        internal SettingsService(string directory)
+        {
+            SettingsDir       = directory;
+            SettingsPath      = Path.Combine(directory, "settings.json");
+            ProfilesDirectory = Path.Combine(directory, "profiles");
+        }
 
         private static readonly JsonSerializerOptions ReadOptions = new()
         {
@@ -73,12 +84,29 @@ namespace NewStart.Services
                     Settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), ReadOptions)
                                ?? new AppSettings();
             }
-            catch
+            catch (Exception ex)
             {
+                // The next save writes the defaults over this file, and with it every pin and
+                // group. Keep the unreadable copy beside it so they can still be got back.
                 Settings = new AppSettings();
+                PreserveUnreadable(ex);
             }
 
             Normalize(Settings);
+        }
+
+        private void PreserveUnreadable(Exception ex)
+        {
+            try
+            {
+                var keep = Path.Combine(SettingsDir, $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+                File.Copy(SettingsPath, keep, overwrite: true);
+                LogService.Error($"Settings could not be read, so defaults are in use. The old file was kept as {keep}", ex);
+            }
+            catch (Exception copyEx)
+            {
+                LogService.Error("Settings could not be read, and the old file could not be kept", copyEx);
+            }
         }
 
         private static void Normalize(AppSettings s)
@@ -90,6 +118,18 @@ namespace NewStart.Services
             s.LaunchCounts   ??= new Dictionary<string, int>();
             s.PinnedApps     ??= new List<PinnedApp>();
             s.PinnedGroups   ??= new List<PinnedGroup>();
+
+            // A hand-edited or damaged file can hold nulls where the menu expects values, and the
+            // pinned grid is rebuilt on every opening: one null there was a menu that never opened.
+            s.PinnedApps.RemoveAll(p => p is null);
+            s.PinnedGroups.RemoveAll(g => g is null);
+            foreach (var group in s.PinnedGroups)
+            {
+                group.Name ??= string.Empty;
+                group.Apps ??= new List<PinnedApp>();
+                CleanPins(group.Apps);
+            }
+            CleanPins(s.PinnedApps);
 
             s.WinXItems ??= WinXEntry.Defaults.ToList();
             var seenWinX = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -123,6 +163,18 @@ namespace NewStart.Services
                 .Where(key => FooterPlace.Find(key) is not null || customs.Contains(key))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        private static void CleanPins(List<PinnedApp> pins)
+        {
+            pins.RemoveAll(p => p is null);
+            foreach (var pin in pins)
+            {
+                pin.Id   ??= string.Empty;
+                pin.Name ??= string.Empty;
+                pin.Path ??= string.Empty;
+                if (pin.Items is not null) CleanPins(pin.Items);
+            }
         }
 
         public void Save()
@@ -245,6 +297,7 @@ namespace NewStart.Services
         public void Import(AppSettings imported, string source)
         {
             imported.StartWithWindows = Settings.StartWithWindows;
+            imported.CheckForUpdates  = Settings.CheckForUpdates;
             imported.ActiveProfile    = null;
             Replace(imported);
 
@@ -309,8 +362,8 @@ namespace NewStart.Services
 
         // ── Profiles ─────────────────────────────────────────────────────────
 
-        /// <summary>%APPDATA%\NewStart\profiles — one file per profile, in the backup format.</summary>
-        public static readonly string ProfilesDirectory = Path.Combine(DataDirectory, "profiles");
+        /// <summary>The data folder's profiles folder — one file per profile, in the backup format.</summary>
+        public string ProfilesDirectory { get; }
 
         /// <summary>
         /// What belongs to this machine and its history rather than to a look: switching profile
@@ -319,8 +372,10 @@ namespace NewStart.Services
         private static readonly string[] MachineKeys =
         {
             nameof(AppSettings.StartWithWindows),
+            nameof(AppSettings.CheckForUpdates),
             nameof(AppSettings.VerboseLogging),
             nameof(AppSettings.LaunchCounts),
+            nameof(AppSettings.LaunchCountsTidiedOn),
             nameof(AppSettings.ActiveProfile),
         };
 
@@ -361,7 +416,7 @@ namespace NewStart.Services
             return error.Length == 0 ? name : null;
         }
 
-        private static string ProfilePath(string name) => Path.Combine(ProfilesDirectory, name + ".json");
+        private string ProfilePath(string name) => Path.Combine(ProfilesDirectory, name + ".json");
 
         /// <summary>
         /// A profile name that is safe to turn into a path: one file directly in the profiles
@@ -422,8 +477,10 @@ namespace NewStart.Services
             }
 
             profile.StartWithWindows = Settings.StartWithWindows;
+            profile.CheckForUpdates  = Settings.CheckForUpdates;
             profile.VerboseLogging   = Settings.VerboseLogging;
             profile.LaunchCounts     = Settings.LaunchCounts;
+            profile.LaunchCountsTidiedOn = Settings.LaunchCountsTidiedOn;
             profile.ActiveProfile    = name;
             Replace(profile);
 
@@ -483,6 +540,21 @@ namespace NewStart.Services
             foreach (var key in MachineKeys) node.Remove(key);
 
             return node.ToJsonString(new JsonSerializerOptions { WriteIndented = indented });
+        }
+
+        /// <summary>
+        /// Whether the Run entry is there. It is the truth the setting only mirrors: the setup
+        /// writes it for "Start NewStart when I sign in" and the uninstaller removes it, neither
+        /// of them through this app.
+        /// </summary>
+        public static bool IsStartWithWindowsRegistered()
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
+                return key?.GetValue(RunValueName) is string { Length: > 0 };
+            }
+            catch { return false; }
         }
 
         public void ApplyStartWithWindows(bool enable)

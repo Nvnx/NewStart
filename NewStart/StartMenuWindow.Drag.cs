@@ -99,7 +99,9 @@ namespace NewStart
         private void Tile_MouseDown(object sender, MouseButtonEventArgs e)
         {
             _dragOrigin  = e.GetPosition(this);
-            _draggedTile = sender as Button;
+
+            // A live folder's items are the folder's, and stay in the order the folder puts them.
+            _draggedTile = sender is Button { Tag: PinnedLink { InMirror: true } } ? null : sender as Button;
         }
 
         private void Tile_MouseMove(object sender, MouseEventArgs e)

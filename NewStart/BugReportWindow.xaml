@@ -1,0 +1,133 @@
+﻿<Window x:Class="NewStart.BugReportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Report a bug"
+        Icon="Resources/NewStart.ico"
+        Width="380"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource SurfaceBrush}"
+        Foreground="{DynamicResource ForegroundBrush}"
+        FontFamily="{StaticResource UiFont}"
+        FontSize="13"
+        TextOptions.TextFormattingMode="Ideal"
+        UseLayoutRounding="True">
+
+    <Window.Resources>
+        <Style x:Key="HintStyle" TargetType="TextBlock">
+            <Setter Property="Foreground"        Value="{DynamicResource SubtextBrush}"/>
+            <Setter Property="IsHitTestVisible"  Value="False"/>
+            <!-- Just past where the caret sits, so the caret never hides the hint's first letter. -->
+            <Setter Property="Margin"            Value="14,7,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+
+        <!-- The settings box centres its one line; a note starts at the top and scrolls. -->
+        <Style x:Key="NoteBoxStyle" TargetType="TextBox" BasedOn="{StaticResource SettingsTextBoxStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="0,1,0,1"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DialogButtonStyle" TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+            <Setter Property="MinWidth" Value="88"/>
+            <Setter Property="Height"   Value="32"/>
+            <Setter Property="Padding"  Value="16,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{DynamicResource SubtleFillBrush}"
+                                CornerRadius="16" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              TextBlock.Foreground="{TemplateBinding Foreground}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PressedBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SendButtonStyle" TargetType="Button" BasedOn="{StaticResource DialogButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{DynamicResource AccentBrush}"
+                                CornerRadius="16" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              TextBlock.Foreground="{DynamicResource OnAccentBrush}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <StackPanel Margin="18,12,18,18">
+        <TextBlock Text="Send a bug report" FontFamily="{StaticResource DisplayFont}" FontSize="17" FontWeight="SemiBold"/>
+        <TextBlock Text="A log is included. A note helps us find the problem."
+                   Foreground="{DynamicResource SubtextBrush}" FontSize="12" Margin="0,2,0,12"/>
+
+        <Grid>
+            <TextBox x:Name="NoteBox" Style="{StaticResource NoteBoxStyle}"
+                     Height="92" TextWrapping="Wrap" AcceptsReturn="True" AcceptsTab="False"
+                     VerticalScrollBarVisibility="Auto"
+                     MaxLength="8000"
+                     AutomationProperties.Name="What happened? (optional)"/>
+            <TextBlock x:Name="NoteHint" Style="{StaticResource HintStyle}" Text="What happened? (optional)"/>
+        </Grid>
+
+        <Grid Margin="0,8,0,0">
+            <TextBox x:Name="ContactBox" Style="{StaticResource SettingsTextBoxStyle}"
+                     MaxLength="400"
+                     AutomationProperties.Name="Email, if you'd like a reply (optional)"/>
+            <TextBlock x:Name="ContactHint" Style="{StaticResource HintStyle}" Text="Email, if you'd like a reply (optional)"/>
+        </Grid>
+
+        <TextBlock Foreground="{DynamicResource SubtextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,10,0,0"
+                   Text="Sends your note, email and a log to nvnx.dev: NewStart and Windows versions, displays, a few settings and the end of NewStart's log. Your user, profile folder and PC names are hidden."/>
+
+        <TextBlock x:Name="StatusText" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button x:Name="CancelButton" Style="{StaticResource DialogButtonStyle}" Content="Cancel"
+                    Foreground="{DynamicResource ForegroundBrush}" Margin="0,0,8,0" IsCancel="True"
+                    Click="Cancel_Click"/>
+            <Button x:Name="SendButton" Style="{StaticResource SendButtonStyle}" Content="Send report"
+                    Click="Send_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>
