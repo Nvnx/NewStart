@@ -771,6 +771,16 @@
                         </ComboBox>
                     </ctl:SettingsCard>
 
+                    <ctl:SettingsCard Glyph="&#xE91B;"
+                                      Header="Start button logo"
+                                      Description="Shown on the taskbar's Start button. Cream is made for a dark taskbar.">
+                        <ComboBox x:Name="StartLogoCombo" Style="{StaticResource ComboStyle}">
+                            <ComboBoxItem Tag="Windows"  Content="Windows logo"/>
+                            <ComboBoxItem Tag="NewStart" Content="NewStart logo"/>
+                            <ComboBoxItem Tag="Cream"    Content="NewStart logo, cream"/>
+                        </ComboBox>
+                    </ctl:SettingsCard>
+
                     <ctl:SettingsCard x:Name="AccentCard"
                                       Glyph="&#xE790;"
                                       Header="Use the Windows accent colour"

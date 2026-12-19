@@ -28,6 +28,10 @@ namespace NewStart.Models
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum RecommendedPlacement { Below, Side }
 
+    /// <summary>What the taskbar's Start button shows: the Windows logo, or this app's in colour or in cream.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public enum StartLogoStyle { Windows, NewStart, Cream }
+
     public class AppSettings
     {
         /// <summary>Intercept the Windows key and show this menu instead of the shell's.</summary>
@@ -35,6 +39,9 @@ namespace NewStart.Models
 
         /// <summary>Also intercept clicks on the taskbar's Start button.</summary>
         public bool ReplaceStartButton { get; set; } = true;
+
+        /// <summary>The logo on the taskbar's Start button.</summary>
+        public StartLogoStyle StartLogo { get; set; } = StartLogoStyle.Windows;
 
         /// <summary>
         /// A key combination that opens the shell's own Start menu, as text ("Ctrl+Shift+Space").

@@ -343,6 +343,7 @@ namespace NewStart
             Select(SearchPositionCombo, s.SearchPosition.ToString());
             Select(ThemeCombo,       s.Theme.ToString());
             Select(BackdropCombo,     s.Backdrop.ToString());
+            Select(StartLogoCombo,    s.StartLogo.ToString());
 
             UseSystemAccentCheck.IsChecked = s.UseSystemAccent;
             AccentColorBox.Text            = s.AccentColor;
@@ -641,7 +642,7 @@ namespace NewStart
                      {
                          MenuStyleCombo, LayoutCombo, AllAppsStyleCombo, ColumnsCombo,
                          EngineCombo, ThemeCombo, BackdropCombo, SearchPositionCombo,
-                         RecommendedPlacementCombo
+                         RecommendedPlacementCombo, StartLogoCombo
                      })
             {
                 combo.SelectionChanged += (_, _) => Changed();
@@ -1146,6 +1147,7 @@ namespace NewStart
 
             s.Theme    = Parse(ThemeCombo, ThemeMode.System);
             s.Backdrop = Parse(BackdropCombo, BackdropMode.Acrylic);
+            s.StartLogo = Parse(StartLogoCombo, StartLogoStyle.Windows);
 
             s.UseSystemAccent = UseSystemAccentCheck.IsChecked == true;
 

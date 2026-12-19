@@ -18,6 +18,14 @@ Download from the [releases page](https://github.com/Nvnx/NewStart/releases/late
 
 Needs Windows 10 version 2004 or later (built for Windows 11). Nothing else needs installing.
 
+## Start button logo
+
+Settings → Appearance → **Start button logo** swaps the Windows logo on the taskbar's Start button
+for NewStart's, in colour or in cream (made for a dark taskbar). It is a small click-through window
+laid over the button, so nothing in Windows is changed and the Windows logo is back as soon as it is
+switched off or NewStart exits. It fills in behind itself with the taskbar's colour, which can show
+as a faint square on a taskbar made fully transparent by another app.
+
 ## Updates
 
 NewStart looks for a newer [release](https://github.com/Nvnx/NewStart/releases) 30 seconds after it

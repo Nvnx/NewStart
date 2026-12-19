@@ -16,6 +16,7 @@ namespace NewStart
         private KeyboardHook?         _keyboardHook;
         private StartButtonWatcher?   _startButtonWatcher;
         private StartButtonRightClick? _startRightClick;
+        private StartButtonLogo?      _startLogo;
         private HotKeyService?        _hotKey;
         private StartMenuWindow?      _startMenu;
         private SettingsWindow?       _settingsWindow;
@@ -193,6 +194,7 @@ namespace NewStart
             Dispatcher.InvokeAsync(CreateMenuWindow, DispatcherPriority.ApplicationIdle);
 
             ApplyHooks();
+            ApplyStartLogo();
 
             // Only while this run holds the Windows key: that is what a sudden end leaves broken.
             if (!_hooksDisabled) GuardService.Launch();
@@ -231,6 +233,7 @@ namespace NewStart
             // menu stays invisible for the rest of the session — long after this process is gone.
             _startButtonWatcher?.ReleaseHiddenWindows();
             _startButtonWatcher?.Dispose();
+            _startLogo?.Dispose();
             _hotKey?.Dispose();
             _trayIcon?.Dispose();
             AppIndex.StopWatching();
@@ -579,6 +582,33 @@ namespace NewStart
             _startRightClick = null;
         }
 
+        /// <summary>
+        /// Puts the chosen logo on the taskbar's Start button, or takes it off again. Separate from
+        /// the hooks: it is only a picture, and works whichever menu the button opens.
+        /// </summary>
+        private void ApplyStartLogo()
+        {
+            var style = SettingsService.Settings.StartLogo;
+
+            if (_safeMode || style == StartLogoStyle.Windows)
+            {
+                _startLogo?.Dispose();
+                _startLogo = null;
+                return;
+            }
+
+            try
+            {
+                if (_startLogo is null) _startLogo = new StartButtonLogo(style);
+                else                    _startLogo.Style = style;
+            }
+            catch (Exception ex)
+            {
+                LogService.Error("Start button logo", ex);
+                _startLogo = null; // the button keeps the Windows logo
+            }
+        }
+
         private void OnHotkeyPressed(object? sender, EventArgs e)
         {
             LogService.Info("Custom hotkey pressed.");
@@ -673,6 +703,7 @@ namespace NewStart
             LogService.Verbose = SettingsService.Settings.VerboseLogging;
             ThemeService.Apply(SettingsService.Settings);
             ApplyHooks();
+            ApplyStartLogo();
 
             if (_checkUpdates != SettingsService.Settings.CheckForUpdates)
             {
@@ -1007,7 +1038,7 @@ namespace NewStart
                          : _keyboardHook is not null ? "on" : "not installed";
 
             return $"Windows key hook: {hooks}; Start button watcher: {(_startButtonWatcher is not null ? "on" : "off")}\n" +
-                   $"Replace Start: {s.EnableReplacement}; replace Start button: {s.ReplaceStartButton}; " +
+                   $"Replace Start: {s.EnableReplacement}; replace Start button: {s.ReplaceStartButton}; Start logo: {s.StartLogo}; " +
                    $"style: {s.MenuStyle}; theme: {s.Theme}; backdrop: {s.Backdrop}; detailed logging: {s.VerboseLogging}";
         }
 
