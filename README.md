@@ -151,13 +151,4 @@ dotnet test NewStart.sln -c Release
 
 **Trying a build locally:** `.\build.ps1` writes `NewStart.exe` and `NewStart-Setup.exe` to `dist` (the setup needs Inno Setup 6: `winget install JRSoftware.InnoSetup`). The exe is self-contained, with .NET inside it. Trimming is off because WPF finds types by name in compiled XAML, which a trimmer can't see.
 
-### Releasing
-
-Releases are built on GitHub, and only when you push a version tag. Ordinary pushes build nothing.
-
-1. Bump `<Version>` in `NewStart/NewStart.csproj` and get that commit onto `main`.
-2. Tag it with the same version and push the tag: `git tag v1.0.1`, then `git push origin v1.0.1`.
-
-The [release workflow](.github/workflows/release.yml) refuses a tag that isn't `vX.Y.Z`, doesn't match `<Version>` or isn't on `main`. It then runs the tests, builds both files and publishes the release once both are uploaded. If anything fails, no release is published.
-
-The releases have to stay public, because the update check asks GitHub without signing in. To test against a fake release or bug server, set `NEWSTART_RELEASE_API` or `NEWSTART_BUG_API` to its address.
+To test against a fake release or bug server, set `NEWSTART_RELEASE_API` or `NEWSTART_BUG_API` to its address.
