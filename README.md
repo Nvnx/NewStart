@@ -19,17 +19,16 @@
 
 I thought the Windows 11 Start menu was ugly and clunky, so I made the one I wanted to use. Now I use it every day.
 
-Tap the Windows key, type a couple of letters and press Enter. Your apps, settings and files come up as you type. Everything else is yours to arrange: what's pinned, where the menu opens, what sits along the bottom and how it looks. Your Win+key shortcuts keep working, and the normal Start menu is always one long press away.
+Tap the Windows key, type a couple of letters and press Enter. Everything else is yours to arrange: what's pinned, where the menu opens, what sits along the bottom and how it looks. Win+key shortcuts keep working, and holding the Windows key brings up the normal Start menu.
 
 ## Getting started
 
-You need Windows 11. It also runs on Windows 10 (version 2004 or later). Nothing else needs installing.
+Download from the [latest release](https://github.com/Nvnx/NewStart/releases/latest). You need Windows 11, or Windows 10 version 2004 or later.
 
-Download **`NewStart-Setup.exe`** from the [latest release](https://github.com/Nvnx/NewStart/releases/latest) and run it. It installs NewStart for your account (no admin rights needed) with a Start Menu entry and an option to start it when you sign in. It keeps itself up to date, and you can remove it from **Settings > Apps**.
+- **`NewStart-Setup.exe`** installs it for your account, no admin rights needed. Remove it from **Settings > Apps**.
+- **`NewStart.exe`** is the portable version. It keeps its settings in a `NewStart data` folder beside it.
 
-**Portable version:** download **`NewStart.exe`** instead if you don't want anything installed. Put it in the folder where it will stay and run it. It keeps its settings in a `NewStart data` folder next to it, so the two travel together. If you tick **Start when I sign in** and later move the exe, tick it again so Windows can find it.
-
-Once it's running, press the Windows key. NewStart also puts an icon in the tray: left-click it to open the menu, right-click it for Settings, profiles, updates and Exit.
+Then press the Windows key. NewStart also has a tray icon: left-click for the menu, right-click for Settings and Exit.
 
 ## Searching
 
@@ -37,32 +36,25 @@ Once it's running, press the Windows key. NewStart also puts an icon in the tray
   <img src="screenshots/search.webp" alt="Searching for sound finds the Sound Recorder app, two Settings pages and a web search">
 </p>
 
-Just start typing. Apps and Settings pages show up instantly, then files, folders and a web search.
+Apps and Settings pages show up as you type, then files, folders and a web search.
 
-- **Sums and conversions.** Type `12*8`, `sqrt(2)`, `5 km in mi` or `70 f to c` and the answer is the first result. Press Enter to copy it.
-- **Narrow it down.** Click a chip under the search box, or press **Tab** and **Shift+Tab** to step through them. You can also type a prefix: `app:`, `set:`, `file:`, `folder:` or `web:`.
-- **Pin from a search.** Press **Ctrl+P** on a result to pin it, or press it again to unpin.
-- **Files by name, instantly.** NewStart keeps the names of the files in Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive in memory, so they show up as you type. It only keeps the names and saves nothing to disk. You can turn this off in **Settings > Search**.
+- **Sums and conversions:** `12*8` or `5 km in mi`. Enter copies the answer.
+- **Narrow it down** with the chips under the box (Tab steps through them) or a prefix: `app:`, `set:`, `file:`, `folder:`, `web:`.
+- **Ctrl+P** pins or unpins the selected result.
 
 ## Pinning and arranging
 
-- **Pin anything.** Right-click an app to pin it. You can also drop files onto the menu, or use the **+** button to pin a website, a file or a folder.
-- **Drag tiles** to reorder them. Drop one tile onto another to make a folder.
-- **Groups.** Use **+ > New group** to split your pins into named sections.
-- **Folders that open in Start.** Use **+ > Pin a folder to open in Start**, and that folder's files open right inside the menu instead of in File Explorer.
-- **All apps** lists every installed app from A to Z, in a panel beside the menu or in place of your pins. Click a letter to jump.
+- Right-click an app, drop files onto the menu, or use **+** to pin a website, file or folder.
+- Drag tiles to reorder them, or onto each other to make a folder. **+ > New group** adds a named section.
+- **+ > Pin a folder to open in Start** shows that folder's files right in the menu.
+- The footer holds Power plus the buttons you pick, including Wi-Fi, Bluetooth, volume and dark mode switches, or your own.
+- Right-clicking the taskbar Start button opens a quick menu like Windows' own, which you can rearrange.
 
 <p align="center">
   <img src="screenshots/all-apps.webp" alt="The All apps list, grouped by letter">
 </p>
 
-**The footer** along the bottom holds Power and the buttons you choose: File Explorer, your folders, Terminal, Task Manager, Settings, and switches for Wi-Fi, Bluetooth, volume and dark mode. You can also add your own buttons for an app, a file, a folder or a web address. Drag them in the footer to change the order.
-
-**Right-click the taskbar Start button** for the same quick menu Windows has there (Device Manager, Terminal, Task Manager and so on). In Settings you choose what it holds and in what order.
-
 ## Settings
-
-Open Settings from the tray icon or from the menu. Type in **Find a setting** to jump straight to one.
 
 <p align="center">
   <img src="screenshots/settings.webp" alt="NewStart settings showing the Layout section">
@@ -70,83 +62,27 @@ Open Settings from the tray icon or from the menu. Type in **Find a setting** to
 
 | Section | What you can change |
 | --- | --- |
-| Profiles | Save everything, pins included, as a profile and switch between profiles here or from the tray |
-| Opening | Open with the Windows key, open from the taskbar Start button, a shortcut for the built-in Start menu, start when you sign in |
-| Layout | Centred like Windows 11 or on the left like Windows 10 (the taskbar icons move to match), compact or standard, search box at the top or bottom, pins per row, Recommended files, pinned pages, menu height, the Start button's right-click menu |
-| Footer | Your account picture, the Windows Start menu button, which footer buttons show, and your own custom buttons |
-| Search | Web search on or off, instant file search, and which search engine to use (Google, Bing, DuckDuckGo, Brave, Ecosia or your own address) |
-| Appearance | Light, dark or match Windows. Acrylic, mica or a solid background. Windows' accent colour or one you pick. The NewStart logo on the taskbar's Start button, in colour or cream |
-| Maintenance | Check for updates, report a bug, view the log, rebuild the app list, reset your pins, and back up or restore your settings and pins |
+| Profiles | Save your whole setup and switch between setups |
+| Opening | Windows key, taskbar Start button, a shortcut for the built-in menu, start at sign-in |
+| Layout | Centred or left, compact or standard, search box position, pins per row, Recommended, menu height |
+| Footer | Account picture and which buttons show, including your own |
+| Search | Web search, instant file search, search engine |
+| Appearance | Light or dark, acrylic, mica or solid, accent colour, Start button logo |
+| Maintenance | Updates, bug reports, the log, back up and restore |
 
-**Moving to another PC?** Use **Back up settings and pins** in Maintenance, then **Restore from a backup** on the new PC.
+## If something goes wrong
 
-## Getting the normal Start menu back
+- **Hold the Windows key**, or use **Windows Start menu** in the tray, to get the built-in menu.
+- After two crashes in a row, NewStart starts in safe mode and leaves the Windows key alone.
+- If it won't start at all, run `NewStart.exe --repair` to give Start back to Windows.
+- If the taskbar acts up, turn off **Open from the taskbar Start button** in **Settings > Opening**.
 
-- **Hold the Windows key** for a moment instead of tapping it.
-- Use **Windows Start menu** in the tray menu, or the Windows button in the footer.
-- Set your own shortcut under **Settings > Opening**.
-
-If something goes wrong, NewStart is built to hand Start back to Windows:
-
-- If NewStart crashes twice in a row right after starting, the next run starts in **safe mode**. The Windows key goes back to Windows until a run stays up for 30 seconds.
-- If it won't start at all, run `NewStart.exe --repair`. That gives the built-in Start menu back and exits.
-- If it crashed and left the built-in Start menu hidden, the next run brings it back.
-
-## Updates
-
-NewStart checks [GitHub releases](https://github.com/Nvnx/NewStart/releases) shortly after it starts and once a day after that. When there's a new version, it shows a notification, and nothing is installed until you say so. **Check for updates** is in the tray menu and in **Settings > Maintenance**, where you can also turn off the automatic check.
-
-The installed version downloads the new setup and runs it, and the portable version swaps in the new exe and restarts. Before using a download, NewStart checks that it matches the checksum GitHub publishes for it.
-
-## Bug reports
-
-Choose **Report a bug** in the tray menu or in **Settings > Maintenance**. A small window opens where you can say what happened and leave an email if you'd like a reply. Both are optional, so **Send report** works with nothing typed. No account is needed, and nothing is sent until you press it.
-
-The report includes:
-
-- NewStart's version, and whether it's the installed, portable or source version
-- Your Windows version and monitor layout
-- A few layout settings, and whether NewStart has the Windows key
-- The end of NewStart's log
-
-Your profile folder, user name and PC name are replaced with placeholders before anything is sent. If sending fails, the window shows why and keeps what you typed.
-
-## Good to know
-
-- **One copy at a time.** Starting NewStart again while it's running just says so.
-- **Where your settings live.** For the installed version, they're in `%APPDATA%\NewStart`. For the portable version, they're in `NewStart data` next to the exe (or `%APPDATA%\NewStart` if that folder is read-only).
-- **To quit**, right-click the tray icon and choose **Exit**. The built-in Start menu is back straight away.
-- **To uninstall** the installed version, remove NewStart in **Settings > Apps**. It closes NewStart first and hands Start back to Windows. For the portable version, untick **Start when I sign in**, quit, then delete the exe and its `NewStart data` folder.
-- **Recommended is empty?** It shows recent files, so it stays empty while Windows' "Show recently opened items" is off and you haven't opened anything from NewStart yet.
-- **Taskbar acting up?** Turn off **Open from the taskbar Start button** in **Settings > Opening**. The Windows key keeps working.
-
-## License
-
-NewStart is free to use but isn't open source. See [LICENSE.txt](LICENSE.txt): you may install and use it, but not redistribute, modify or reverse-engineer it.
+NewStart checks for updates once a day and asks before installing. **Report a bug** is in the tray menu.
 
 ## Development
 
-How the app works inside, and why, is in [docs/how-it-works.md](docs/how-it-works.md).
+Needs the .NET 8 SDK. `dotnet run --project NewStart` runs it (add `--show` to open the menu, or `--no-hook` to leave the Windows key alone), `dotnet test NewStart.sln -c Release` runs the tests, and `.\build.ps1` builds both downloads into `dist`. How it works inside is in [docs/how-it-works.md](docs/how-it-works.md).
 
-**Running from source** needs the .NET 8 SDK:
+## License
 
-```powershell
-dotnet run --project NewStart
-```
-
-There's no main window, so look for the tray icon, or pass `--show` to open the menu straight away. Other switches:
-
-| Switch | What it does |
-| --- | --- |
-| `--show` | Open the menu at start-up |
-| `--settings` | Open Settings at start-up |
-| `--no-hook` | Leave the Windows key and Start button alone, to try it next to the built-in menu |
-| `--repair` | Give back any Start window a previous run left hidden, then exit |
-
-**Tests** cover search, pins and settings. They build in Release, so they work while a Debug copy is running:
-
-```powershell
-dotnet test NewStart.sln -c Release
-```
-
-**Trying a build locally:** `.\build.ps1` writes `NewStart.exe` and `NewStart-Setup.exe` to `dist` (the setup needs Inno Setup 6: `winget install JRSoftware.InnoSetup`). The exe is self-contained, with .NET inside it. Trimming is off because WPF finds types by name in compiled XAML, which a trimmer can't see.
+Free to use, but not open source. See [LICENSE.txt](LICENSE.txt).
