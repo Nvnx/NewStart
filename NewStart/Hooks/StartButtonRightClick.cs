@@ -195,8 +195,7 @@ namespace NewStart.Hooks
                 {
                     if (NativeMethods.GetWindowRect(hwnd, out var bar)) taskbars.Add(bar);
 
-                    var start = AutomationElement.FromHandle(hwnd).FindFirst(TreeScope.Descendants,
-                        new PropertyCondition(AutomationElement.AutomationIdProperty, "StartButton"));
+                    var start = Taskbar.FindStartButton(hwnd);
                     if (start is null) continue;
 
                     var b = start.Current.BoundingRectangle;

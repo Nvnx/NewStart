@@ -31,6 +31,7 @@ namespace NewStart.Hooks
         private const int BusyMs   = 15;    // while the button is moving or its highlight fading
         private const int SettleMs = 400;   // how long after a change it stays busy
         private const int FindMs   = 2000;  // between searches for taskbars and their buttons
+        private const int RetryMs  = 1000;  // between tries at attaching to a taskbar that refused
 
         /// <summary>What is on one taskbar.</summary>
         private sealed class Spot
@@ -38,6 +39,9 @@ namespace NewStart.Hooks
             public required IntPtr Taskbar;
             public AutomationElement? Button;
             public Patch?    Window;        // window thread only
+            public volatile IntPtr Handle;  // that window's, for the tracker to look at
+            public volatile bool   Refused; // the taskbar would not take it; tried again at RetryAt
+            public long      RetryAt;
             public Rectangle Bounds;
             public Color     Left, Right;
             public bool      HasColour;
@@ -125,14 +129,21 @@ namespace NewStart.Hooks
                 var spot = spots.Find(s => s.Taskbar == hwnd);
                 if (spot is null) spots.Add(spot = new Spot { Taskbar = hwnd });
 
-                spot.Button ??= AutomationElement.FromHandle(hwnd).FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.AutomationIdProperty, "StartButton"));
+                spot.Button ??= Taskbar.FindStartButton(hwnd);
             }
         }
 
         /// <summary>Brings one taskbar's logo up to date. True if anything about it had changed.</summary>
         private bool Look(Spot spot)
         {
+            if (spot.Refused)
+            {
+                long now = Environment.TickCount64;
+                if (now < spot.RetryAt) return false;
+                spot.RetryAt = now + RetryMs;
+                spot.Shown   = null;
+            }
+
             var button = Rectangle.Empty;
 
             if (spot.Button is not null)
@@ -149,7 +160,7 @@ namespace NewStart.Hooks
             }
 
             if (button.Width < 12 || button.Height < 12 || !NativeMethods.IsWindowVisible(spot.Taskbar) ||
-                IsBehindFullScreen(spot.Taskbar))
+                IsCovered(spot.Taskbar, button))
                 return Hide(spot);
 
             // The Windows logo takes up to three fifths of the button; this covers it with a little over.
@@ -161,18 +172,130 @@ namespace NewStart.Hooks
             if (!spot.HasColour) return Hide(spot);
 
             var want = (spot.Bounds, spot.Left, spot.Right, _style);
-            if (spot.Shown == want) return false;
+            if (spot.Shown == want && Fits(spot.Handle, spot.Taskbar))
+            {
+                KeepAbove(spot);
+
+                // A click may be coming, and with it the taskbar rising over the logo.
+                return NativeMethods.GetCursorPos(out var at) && button.Contains(at.X, at.Y);
+            }
             spot.Shown = want;
 
             _windows.InvokeAsync(() =>
             {
                 if (_stop.IsSet) return;
-                if (spot.Window is null || spot.Window.Handle == IntPtr.Zero) spot.Window = new Patch(spot.Taskbar);
+                try
+                {
+                    if (!Attach(spot)) return;
 
-                using var image = Render(want.Item1.Width, want.Item4, want.Item2, want.Item3);
-                spot.Window.Show(image, want.Item1.Location);
+                    using var image = Render(want.Item1.Width, want.Item4, want.Item2, want.Item3);
+                    spot.Window!.Show(image, want.Item1.Location);
+                }
+                catch (Exception ex)
+                {
+                    if (!spot.Refused) LogService.Warn($"Start button logo: {ex.Message}");
+                    spot.Refused = true;
+                }
             });
             return true;
+        }
+
+        /// <summary>
+        /// Makes sure there is a window that can sit on its taskbar. Window thread only.
+        /// <para>
+        /// While the shell's Start is up, and sometimes for long after, the primary taskbar is in a
+        /// layer above every ordinary window. A window it already owned goes up with it, though it
+        /// loses its owner on the way; one made then stays below for good. So a window that is in
+        /// the wrong layer is thrown away and another made, again and again until one takes.
+        /// </para>
+        /// </summary>
+        private static bool Attach(Spot spot)
+        {
+            if (spot.Window is null || spot.Window.Handle == IntPtr.Zero) spot.Window = new Patch(spot.Taskbar);
+
+            if (!Fits(spot.Window.Handle, spot.Taskbar))
+            {
+                spot.Window.DestroyHandle();
+                spot.Window = new Patch(spot.Taskbar);
+            }
+
+            if (Fits(spot.Window.Handle, spot.Taskbar))
+            {
+                if (spot.Refused) LogService.Info("Start button logo: attached to the taskbar after all.");
+                spot.Handle  = spot.Window.Handle;
+                spot.Refused = false;
+                return true;
+            }
+
+            spot.Handle = IntPtr.Zero;
+            spot.Window.DestroyHandle();
+            spot.Window = null;
+
+            if (!spot.Refused) LogService.Info("Start button logo: the taskbar is raised and would not take it; trying again until it does.");
+            spot.Refused = true;
+            return false;
+        }
+
+        /// <summary>Owned by the taskbar, or raised to the same layer along with it.</summary>
+        private static bool Fits(IntPtr logo, IntPtr taskbar)
+        {
+            if (logo == IntPtr.Zero) return false;
+            if (GetWindow(logo, GW_OWNER) == taskbar) return true;
+
+            return GetWindowBand(logo, out uint mine) && GetWindowBand(taskbar, out uint its) &&
+                   mine == its && its != OrdinaryBand;
+        }
+
+        /// <summary>
+        /// Puts the logo back directly above its taskbar if something has lifted the taskbar over
+        /// it. Directly above and no higher, so it never shows through whatever covers the taskbar.
+        /// </summary>
+        private void KeepAbove(Spot spot)
+        {
+            IntPtr logo = spot.Handle;
+            if (logo == IntPtr.Zero) return;
+
+            IntPtr above = IntPtr.Zero;
+
+            if (GetWindowBand(spot.Taskbar, out uint band) && band != OrdinaryBand)
+            {
+                // Windows leaves raised windows out when asked what is above what, so this goes by
+                // whether the logo can be seen.
+                if (IsShowing(spot)) return;
+            }
+            else
+            {
+                // Walks up from the taskbar. Bounded, as the order can change underneath.
+                above = GetWindow(spot.Taskbar, GW_HWNDPREV);
+                IntPtr next = above;
+                for (int i = 0; i < 1000 && next != IntPtr.Zero; i++, next = GetWindow(next, GW_HWNDPREV))
+                    if (next == logo) return;
+            }
+
+            _windows.InvokeAsync(() => NativeMethods.SetWindowPos(
+                logo, above == IntPtr.Zero ? NativeMethods.HWND_TOPMOST : above, 0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE |
+                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOOWNERZORDER));
+        }
+
+        /// <summary>Whether the middle of the logo's top right piece is on screen in its own colour.</summary>
+        private static bool IsShowing(Spot spot)
+        {
+            IntPtr screen = GetDC(IntPtr.Zero);
+            if (screen == IntPtr.Zero) return true;
+            try
+            {
+                var  at    = Marker(spot.Bounds.Width);
+                uint pixel = GetPixel(screen, spot.Bounds.Left + at.X, spot.Bounds.Top + at.Y);
+                return pixel == CLR_INVALID || IsNear(pixel, spot.Shown?.Item4 == StartLogoStyle.Cream ? Cream : Teal);
+            }
+            finally { ReleaseDC(IntPtr.Zero, screen); }
+        }
+
+        private static bool IsNear(uint pixel, Color colour)
+        {
+            var p = ColorTranslator.FromWin32((int)pixel);
+            return Math.Abs(p.R - colour.R) <= 3 && Math.Abs(p.G - colour.G) <= 3 && Math.Abs(p.B - colour.B) <= 3;
         }
 
         private bool Hide(Spot spot)
@@ -183,15 +306,25 @@ namespace NewStart.Hooks
             return true;
         }
 
-        private static bool IsBehindFullScreen(IntPtr taskbar) =>
+        /// <summary>
+        /// Whether the shell has put the taskbar away and something else is where its Start button
+        /// was. Goes by what is there and not by the foreground window: a video full-screen on one
+        /// display stays so while the user works on another, and the logo was left on top of it.
+        /// The logo itself is never what is found, as clicks fall through it.
+        /// </summary>
+        private static bool IsCovered(IntPtr taskbar, Rectangle button) =>
             (NativeMethods.GetWindowLong(taskbar, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) == 0 &&
-            FullScreenTaskbarGuard.IsFullScreen(
-                NativeMethods.GetForegroundWindow(),
-                NativeMethods.MonitorFromWindow(taskbar, NativeMethods.MONITOR_DEFAULTTONEAREST));
+            GetAncestor(WindowFromPoint(new NativeMethods.POINT
+            {
+                X = button.X + button.Width / 2,
+                Y = button.Y + button.Height / 2
+            }), GA_ROOT) != taskbar;
 
         /// <summary>
         /// Reads the button's colour just outside the patch on both sides, highlight included. Left
-        /// as it was while something else covers the button, whose colour it would be instead.
+        /// as it was while something else covers the button, whose colour it would be instead, and
+        /// while something see-through does, such as the shadow under the menu: that falls on the
+        /// patch as well, and would be counted twice.
         /// </summary>
         private static void ReadColours(Spot spot)
         {
@@ -206,6 +339,10 @@ namespace NewStart.Hooks
             {
                 uint l = GetPixel(screen, left, y), r = GetPixel(screen, right, y);
                 if (l == CLR_INVALID || r == CLR_INVALID) return;
+
+                // The patch's own corner, which is known to have been drawn in the left colour.
+                if (spot.Shown is { } shown && shown.Item1 == spot.Bounds &&
+                    !IsNear(GetPixel(screen, spot.Bounds.Left, spot.Bounds.Top), shown.Item2)) return;
 
                 spot.Left      = ColorTranslator.FromWin32((int)l);
                 spot.Right     = ColorTranslator.FromWin32((int)r);
@@ -231,6 +368,13 @@ namespace NewStart.Hooks
         internal static readonly Color Blue  = Color.FromArgb(0x3B, 0x76, 0xF6);
         internal static readonly Color Teal  = Color.FromArgb(0x14, 0xC4, 0xE0);
         internal static readonly Color Cream = Color.FromArgb(0xF4, 0xE8, 0xD0);
+
+        /// <summary>A pixel well inside the logo's top right piece, for a patch this wide.</summary>
+        internal static Point Marker(int side)
+        {
+            float scale = (side - 1) / Span;
+            return new Point((int)((1120 - CentreX) * scale + side / 2f), (int)((680 - CentreY) * scale + side / 2f));
+        }
 
         /// <summary>
         /// The logo on a square of the taskbar's colour. As in the small sizes of the .ico, the gap
@@ -279,7 +423,7 @@ namespace NewStart.Hooks
         {
             public Patch(IntPtr taskbar) => CreateHandle(new WinForms.CreateParams
             {
-                Caption = "NewStart logo",
+                Caption = Taskbar.LogoWindowTitle,
                 Parent  = taskbar,   // for a popup, its owner: kept above it, and destroyed with it
                 Style   = WS_POPUP,
                 ExStyle = NativeMethods.WS_EX_LAYERED | WS_EX_TRANSPARENT | NativeMethods.WS_EX_NOACTIVATE |
@@ -328,6 +472,9 @@ namespace NewStart.Hooks
         private const int  SW_HIDE           = 0;
         private const int  SW_SHOWNOACTIVATE = 4;
         private const uint GA_ROOT           = 2;
+        private const uint GW_HWNDPREV       = 3;
+        private const uint GW_OWNER          = 4;
+        private const uint OrdinaryBand      = 1;   // ZBID_DESKTOP
         private const uint CLR_INVALID       = 0xFFFFFFFF;
         private const uint ULW_ALPHA         = 2;
         private const byte AC_SRC_ALPHA      = 1;
@@ -348,6 +495,13 @@ namespace NewStart.Hooks
 
         [DllImport("user32.dll")]
         private static extern IntPtr WindowFromPoint(NativeMethods.POINT point);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hwnd, uint which);
+
+        /// <summary>The layer a window is in. Undocumented, but exported since Windows 8.</summary>
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowBand(IntPtr hwnd, out uint band);
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);

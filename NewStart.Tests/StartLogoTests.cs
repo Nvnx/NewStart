@@ -49,6 +49,11 @@ namespace NewStart.Tests
 
                 Assert.All(pixels, p => Assert.Equal(255, p.A));
                 Assert.Equal(bar.ToArgb(), image.GetPixel(0, 0).ToArgb());
+
+                // What the tracker looks for on screen to tell whether the logo can be seen.
+                var marker = StartButtonLogo.Marker(side);
+                var colour = style == StartLogoStyle.Cream ? StartButtonLogo.Cream : StartButtonLogo.Teal;
+                Assert.Equal(colour.ToArgb(), image.GetPixel(marker.X, marker.Y).ToArgb());
             }
         }
 

@@ -663,44 +663,53 @@ namespace NewStart
         /// <summary>How much of the window the slide has uncovered since WPF last rendered it.</summary>
         private int _unpaintedPx;
 
-        /// <summary>How long a rise out from behind the taskbar takes to come to rest once up to speed.</summary>
-        private const double RiseLandMs = 170;
+        /// <summary>
+        /// How late a paint can be before a slide that uncovers the menu has to wait for it. Going as
+        /// fast as the taskbar could hide left nothing for that, and nearly every opening hitched.
+        /// </summary>
+        private const double PaintSlackMs = 4;
+
+        /// <summary>
+        /// How much of each step the streak covers. The whole of it smears the text more than the
+        /// eye expects; about half is what film does.
+        /// </summary>
+        private const double Shutter = 0.6;
 
         /// <summary>
         /// Moves the menu to <paramref name="targetPx"/> of slide over <paramref name="ms"/>, one
-        /// step per refresh of its display, streaked along the way by however far each step went.
+        /// step per refresh of its display, streaked along the way by how fast it is going.
         /// </summary>
+        /// <param name="accelMs">How much of that is spent getting up to speed.</param>
+        /// <param name="landMs">How much is spent coming to rest.</param>
         /// <param name="fromOffscreen">
         /// The slide brings up part of the window that is off the bottom of the display, which WPF
         /// does not draw until it is on screen. Each step is followed by a full repaint, which
         /// paints each strip as it comes up behind the taskbar — provided no step uncovers more
-        /// than the taskbar can hide. So steps are held to that, the curve is reshaped to cruise at
-        /// that speed rather than start faster and be cut short, and what is uncovered between two
-        /// paints is held to it as well — a paint running late slows the slide rather than letting
-        /// it outrun what has been drawn. Filmed without any of this, the lower part of the menu rose
-        /// into view see-through and filled in behind it.
+        /// than the taskbar can hide. So the slide is kept slow enough for that, taking longer if it
+        /// must, and what is uncovered between two paints is held to it as well — a paint running
+        /// late slows the slide rather than letting it outrun what has been drawn. Filmed without
+        /// any of this, the lower part of the menu rose into view see-through and filled in behind it.
         /// </param>
-        /// <param name="accelMs">For a reshaped curve, how long it takes to get up to speed.</param>
-        private void SlideTo(int targetPx, double ms, Func<double, double> ease, Action? done = null,
-                             bool fromOffscreen = false, double accelMs = 0)
+        private void SlideTo(int targetPx, double ms, double accelMs, double landMs, Action? done = null,
+                             bool fromOffscreen = false)
         {
             StopFrameAnimation();
 
-            int    from     = _slidePx;
-            int    distance = Math.Abs(targetPx - from);
-            double stepCap  = double.PositiveInfinity;
+            int    from      = _slidePx;
+            int    direction = Math.Sign(targetPx - from);
+            double stepCap   = double.PositiveInfinity;
+            double fastest   = double.PositiveInfinity;
 
             if (fromOffscreen)
             {
                 // A little short of the taskbar, for the frame in which the move has reached the
                 // screen and the paint has not; never so little that a hidden taskbar stops it dead.
                 stepCap = Math.Max(Math.Floor(_coverPx * 0.85), Math.Round(12 * _scale));
-
-                double fastest = stepCap / _ticker.PeriodMs;
-                if (distance * PeakRate(ease) / ms > fastest)
-                    (ms, ease) = Cruise(distance, fastest, accelMs, RiseLandMs);
+                fastest = stepCap / (_ticker.PeriodMs + PaintSlackMs);
             }
 
+            var    motion = new SlideMotion(Math.Abs(targetPx - from), ms, accelMs, landMs, fastest);
+            var    clock  = new SlideClock();
             long   start  = Stopwatch.GetTimestamp();
             long   prev   = start;
             int    frames = 0, held = 0;
@@ -717,22 +726,27 @@ namespace NewStart
                 if (room < 1)
                 {
                     held++;
+                    clock.Hold(stamp);
                     return;
                 }
 
-                double now = (stamp - start) * 1000.0 / Stopwatch.Frequency;
                 worst = Math.Max(worst, (stamp - prev) * 1000.0 / Stopwatch.Frequency);
                 prev  = stamp;
                 frames++;
 
-                double t      = ms <= 0 ? 1 : Math.Min(1, now / ms);
-                int    wanted = t >= 1 ? targetPx : (int)Math.Round(from + (targetPx - from) * ease(t));
-                int    step   = wanted - _slidePx;
+                double period = _ticker.PeriodMs;
+                clock.Advance(stamp, period);
+
+                int wanted = from + direction * (int)Math.Round(motion.PositionAt(clock.ElapsedMs));
+                int step   = wanted - _slidePx;
                 if (Math.Abs(step) > room) step = Math.Sign(step) * (int)room;
 
                 _slidePx += step;
                 PlaceWindow(moveOnly: true);
-                _blur.Set(0, step);
+
+                // By its speed and not by the step just taken, which is whole pixels and doubles
+                // after a missed refresh: the streak would flicker in length.
+                _blur.Set(0, direction * motion.SpeedAt(clock.ElapsedMs) * period * Shutter);
 
                 if (fromOffscreen)
                 {
@@ -740,16 +754,17 @@ namespace NewStart
                     RootBorder.InvalidateVisual();
                 }
 
-                if (_slidePx != targetPx) return;
+                if (_slidePx != targetPx || clock.ElapsedMs < motion.DurationMs) return;
 
                 StopFrameAnimation();
                 _blur.Clear();
-                LogService.Debug($"Animation ({what}): {frames} frames in {now:0}ms, longest frame {worst:0}ms" +
+                LogService.Debug($"Animation ({what}): {frames} frames in " +
+                                 $"{(stamp - start) * 1000.0 / Stopwatch.Frequency:0}ms, longest frame {worst:0}ms" +
                                  (held > 0 ? $", {held} held for paint." : "."));
                 done?.Invoke();
             };
 
-            _frameStep         = self;
+            _frameStep   = self;
             _unpaintedPx = 0;
             CompositionTarget.Rendering += OnRendered;
             _ticker.Start(_placementMonitor != IntPtr.Zero ? _placementMonitor : CurrentMonitor());
@@ -768,75 +783,7 @@ namespace NewStart
             CompositionTarget.Rendering -= OnRendered;
         }
 
-        /// <summary>The steepest part of <paramref name="ease"/>, as progress per unit of time.</summary>
-        private static double PeakRate(Func<double, double> ease)
-        {
-            const int n = 200;
-            double peak = 0, last = ease(0);
-
-            for (int i = 1; i <= n; i++)
-            {
-                double next = ease(i / (double)n);
-                peak = Math.Max(peak, Math.Abs(next - last) * n);
-                last = next;
-            }
-
-            return peak;
-        }
-
-        /// <summary>
-        /// A curve over <paramref name="distance"/> pixels that never goes faster than
-        /// <paramref name="fastest"/> pixels a millisecond: eased up to that speed over
-        /// <paramref name="accelMs"/>, held there, then eased to rest over <paramref name="landMs"/>.
-        /// Returns its length, and its progress as a function of time, both 0 to 1.
-        /// </summary>
-        private static (double ms, Func<double, double> ease) Cruise(double distance, double fastest,
-                                                                     double accelMs, double landMs)
-        {
-            if (distance < 1) return (0, _ => 1);
-
-            // Each cubic ramp covers a third of what full speed would over the same time.
-            double ramps = fastest * (accelMs + landMs) / 3;
-            if (ramps > distance)
-            {
-                double k = distance / ramps;
-                accelMs *= k;
-                landMs  *= k;
-                ramps    = distance;
-            }
-
-            double cruiseMs = (distance - ramps) / fastest;
-            double total    = accelMs + cruiseMs + landMs;
-            double accelPx  = fastest * accelMs / 3;
-            double cruisePx = fastest * cruiseMs;
-
-            return (total, t =>
-            {
-                double ms = t * total;
-                double px;
-
-                if (ms < accelMs)
-                {
-                    double u = ms / accelMs;
-                    px = accelPx * u * u * u;
-                }
-                else if (ms < accelMs + cruiseMs)
-                {
-                    px = accelPx + fastest * (ms - accelMs);
-                }
-                else
-                {
-                    double u = landMs <= 0 ? 1 : Math.Min(1, (ms - accelMs - cruiseMs) / landMs);
-                    px = accelPx + cruisePx + fastest * landMs / 3 * (1 - Math.Pow(1 - u, 3));
-                }
-
-                return px / distance;
-            });
-        }
-
-        private static double EaseOut(double t)   => 1 - Math.Pow(1 - t, 4);   // quick away, long soft landing
-        private static double EaseIn(double t)    => t * t * t;
-        private static double EaseInOut(double t) => t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
+        private static double EaseOut(double t) => 1 - Math.Pow(1 - t, 4);   // quick away, long soft landing
 
         /// <summary>
         /// Fitted to the content each time the menu opens — see <see cref="FitHeightToContent"/> —
@@ -978,9 +925,15 @@ namespace NewStart
             NativeMethods.DwmSetWindowAttribute(_hwnd, NativeMethods.DWMWA_CLOAK, ref value, sizeof(int));
         }
 
-        // The rise out of the taskbar, and the quicker drop back into it.
-        private const double OpenMs  = 280;
-        private const double CloseMs = 190;
+        // The rise out of the taskbar: away promptly, with a long soft landing.
+        private const double OpenMs      = 240;
+        private const double OpenAccelMs = 50;
+        private const double OpenLandMs  = 155;
+
+        // The quicker drop back into it.
+        private const double CloseMs      = 180;
+        private const double CloseAccelMs = 100;
+        private const double CloseLandMs  = 80;
 
         public bool IsMenuOpen => _state is State.Open or State.Opening;
 
@@ -1184,7 +1137,7 @@ namespace NewStart
         /// </para>
         /// </summary>
         private void AnimateOpen() =>
-            SlideTo(0, OpenMs, EaseOut, () =>
+            SlideTo(0, OpenMs, OpenAccelMs, OpenLandMs, () =>
             {
                 if (_state != State.Opening) return;
                 _state = State.Open;
@@ -1224,7 +1177,7 @@ namespace NewStart
 
             // Sinks back into the taskbar, mirroring the opening. Carried on from wherever the menu
             // is, so a close part-way through an opening reverses it rather than jumping first.
-            SlideTo(HiddenSlidePx, CloseMs, EaseIn, FinishClose);
+            SlideTo(HiddenSlidePx, CloseMs, CloseAccelMs, CloseLandMs, FinishClose);
         }
 
         private void FinishClose()
@@ -3137,15 +3090,13 @@ namespace NewStart
                     FadeIn(incoming);
                     FadeIn(Footer);
 
-                    // Eased in as well as out: a fast start moved strips further in one frame than
-                    // the taskbar is tall, and they came out from behind it before being painted.
-                    SlideTo(0, slideMs, EaseInOut, () => _transitioning = false, fromOffscreen: true, accelMs: 70);
+                    SlideTo(0, slideMs, slideMs * 0.35, slideMs * 0.65, () => _transitioning = false, fromOffscreen: true);
                 }
                 else
                 {
                     // Shrinking: slide down until only the new height still shows above the
                     // taskbar, then drop the hidden part in one resize, which moves nothing on screen.
-                    SlideTo(fromPx - toPx, slideMs, EaseInOut, () =>
+                    SlideTo(fromPx - toPx, slideMs, slideMs * 0.35, slideMs * 0.65, () =>
                     {
                         _heightDip = toDip;
                         _slidePx   = 0;

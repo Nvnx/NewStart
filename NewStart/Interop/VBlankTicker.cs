@@ -29,6 +29,8 @@ namespace NewStart.Interop
         private volatile bool _running;
         private volatile bool _disposed;
         private int           _pending;
+        private long          _latest;      // the newest blank
+        private long          _delivered;   // the last one handed over; UI thread only
         private IntPtr        _monitor;
 
         // Owned by the ticker thread.
@@ -85,7 +87,8 @@ namespace NewStart.Interop
 
         private void Run()
         {
-            long last = 0;
+            long last      = 0;
+            int  longWaits = 0;
 
             while (!_disposed)
             {
@@ -102,17 +105,34 @@ namespace NewStart.Interop
                 if (last != 0)
                 {
                     double ms = (now - last) * 1000.0 / Stopwatch.Frequency;
-                    if (ms is > 2 and < 50) PeriodMs = PeriodMs * 0.8 + ms * 0.2;
+
+                    // One far longer than the rest is a blank slept through, not a slower display;
+                    // several running are.
+                    if (ms > PeriodMs * 1.5 && longWaits < 4) longWaits++;
+                    else
+                    {
+                        longWaits = 0;
+                        if (ms is > 2 and < 50) PeriodMs = PeriodMs * 0.8 + ms * 0.2;
+                    }
                 }
                 last = now;
 
                 if (!_running) continue;
+                Volatile.Write(ref _latest, now);
                 if (Interlocked.Exchange(ref _pending, 1) != 0) continue;
 
                 _dispatcher.BeginInvoke(DispatcherPriority.Send, () =>
                 {
                     Volatile.Write(ref _pending, 0);
-                    if (_running) _onFrame(now);
+
+                    // The newest blank, not the one this was queued for: run late, it would step to
+                    // a moment already past and then again at once to the present, two moves in one
+                    // refresh.
+                    long blank = Volatile.Read(ref _latest);
+                    if (!_running || blank == _delivered) return;
+
+                    _delivered = blank;
+                    _onFrame(blank);
                 });
             }
 

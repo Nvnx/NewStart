@@ -151,6 +151,7 @@ namespace NewStart.Interop
         public const uint SWP_NOACTIVATE   = 0x0010;
         public const uint SWP_NOOWNERZORDER = 0x0200;
         public const uint SWP_FRAMECHANGED  = 0x0020;
+        public const uint SWP_SHOWWINDOW    = 0x0040;
 
         // ── Shutdown / privileges ────────────────────────────────────────────
         public const uint EWX_LOGOFF   = 0x00000000;
@@ -225,6 +226,9 @@ namespace NewStart.Interop
 
         [DllImport("user32.dll")]
         public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
 
         [DllImport("user32.dll")]
         public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
