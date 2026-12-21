@@ -35,17 +35,17 @@ jobs:
           $version = ([xml](Get-Content NewStart\NewStart.csproj -Raw)).Project.PropertyGroup.Version |
               Where-Object { $_ } | Select-Object -First 1
 
-          if ($TAG -notmatch '^v\d+\.\d+\.\d+$') {
-            throw "Tag $TAG is not a release tag (vX.Y.Z)."
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Tag $env:TAG is not a release tag (vX.Y.Z)."
           }
-          if ($TAG -ne "v$version") {
-            throw "Tag $TAG does not match <Version>$version</Version> in NewStart.csproj. Bump the version, then tag."
+          if ($env:TAG -ne "v$version") {
+            throw "Tag $env:TAG does not match <Version>$version</Version> in NewStart.csproj. Bump the version, then tag."
           }
 
           # Only what has landed on main is released: a tag on a work-in-progress branch is refused.
           git fetch origin main --quiet
           git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) { throw "Tag $TAG points at a commit that is not on main." }
+          if ($LASTEXITCODE -ne 0) { throw "Tag $env:TAG points at a commit that is not on main." }
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -72,11 +72,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # A draft first, with both files on it; published only once both are up.
-          gh release create $TAG dist/NewStart.exe dist/NewStart-Setup.exe `
-              --draft --verify-tag --title "NewStart $($TAG.TrimStart('v'))" --generate-notes
+          gh release create $env:TAG dist/NewStart.exe dist/NewStart-Setup.exe `
+              --draft --verify-tag --title "NewStart $($env:TAG.TrimStart('v'))" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw "Could not create the release." }
 
-          gh release edit $TAG --draft=false --latest
+          gh release edit $env:TAG --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw "Could not publish the release." }
 
       - name: Keep the test results
