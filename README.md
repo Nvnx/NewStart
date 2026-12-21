@@ -102,7 +102,7 @@ The installed version downloads the new setup and runs it, and the portable vers
 
 Choose **Report a bug** in the tray menu or in **Settings > Maintenance**. A small window opens where you can say what happened and leave an email if you'd like a reply. Both are optional, so **Send report** works with nothing typed. No account is needed, and nothing is sent until you press it.
 
-The report goes to nvnx.dev and includes:
+The report includes:
 
 - NewStart's version, and whether it's the installed, portable or source version
 - Your Windows version and monitor layout
@@ -150,5 +150,3 @@ dotnet test NewStart.sln -c Release
 ```
 
 **Trying a build locally:** `.\build.ps1` writes `NewStart.exe` and `NewStart-Setup.exe` to `dist` (the setup needs Inno Setup 6: `winget install JRSoftware.InnoSetup`). The exe is self-contained, with .NET inside it. Trimming is off because WPF finds types by name in compiled XAML, which a trimmer can't see.
-
-To test against a fake release or bug server, set `NEWSTART_RELEASE_API` or `NEWSTART_BUG_API` to its address.
